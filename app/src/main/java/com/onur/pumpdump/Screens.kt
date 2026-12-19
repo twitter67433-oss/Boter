@@ -249,6 +249,8 @@ fun CompactCoinRow(
     metric: String,
     metricColor: Color,
     subline: String,
+    /** Plain verdict: (gir, isLong). Null hides the badge. */
+    verdict: Pair<Boolean, Boolean>? = null,
     onClick: () -> Unit
 ) {
     CardBox(onClick = onClick) {
@@ -257,6 +259,10 @@ fun CompactCoinRow(
                 baseName(symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.weight(1f)
             )
+            if (verdict != null) {
+                VerdictBadge(gir = verdict.first, isLong = verdict.second)
+                Spacer(Modifier.width(8.dp))
+            }
             Text(metric, color = metricColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
         if (subline.isNotBlank()) {
@@ -340,7 +346,8 @@ fun ScannerScreen(
                             (if (c.nightStart) " (gece)" else "") +
                             " • +%15 hedef " + fmtPrice(c.target15Price) +
                             " • geçersizlik " + fmtPrice(c.invalidationPrice) +
-                            " • skor " + c.score + "/7"
+                            " • skor " + c.score + "/7",
+                        verdict = (c.score >= 5) to true
                     ) { onCoin(c.symbol) }
                 }
             }
@@ -362,7 +369,8 @@ fun ScannerScreen(
                             " • OI 24s " + (c.oiChange24hPct?.let { fmtPct(it) } ?: "veri yok") +
                             " • tetik (1s EMA7 altı kapanış) " +
                             (if (c.exhaustionTrigger) "VAR" else "yok, squeeze riski") +
-                            " • skor " + c.score + "/8"
+                            " • skor " + c.score + "/8",
+                        verdict = (c.exhaustionTrigger && c.score >= 5) to false
                     ) { onCoin(c.symbol) }
                 }
             }
@@ -379,7 +387,8 @@ fun ScannerScreen(
                         subline = "Fiyat " + fmtPrice(c.price) +
                             " • 14g aralık " + fmtPct(c.range14dPct) +
                             " • dip süpürme (7g) " + (if (c.sweptLowRecently) "var" else "yok") +
-                            " • skor " + c.score + "/5"
+                            " • skor " + c.score + "/5",
+                        verdict = (c.sweptLowRecently && c.score >= 4) to true
                     ) { onCoin(c.symbol) }
                 }
             }
@@ -404,7 +413,8 @@ fun ScannerScreen(
                             " (" + fmtPct(c.wickPct) + ")" +
                             " • son iğne " + fmtDateTime(c.lastWickTime) +
                             " • 10\$ riskle pozisyon " +
-                            String.format(Locale.US, "%,.0f\$", c.positionFor10UsdRisk)
+                            String.format(Locale.US, "%,.0f\$", c.positionFor10UsdRisk),
+                        verdict = (c.repeatCount >= 2) to false
                     ) { onCoin(c.symbol) }
                 }
             }
@@ -428,7 +438,8 @@ fun ScannerScreen(
                             f.fundingPct > 0 -> "longlar ödüyor"
                             f.fundingPct <= -0.05 -> "kalabalık short, short squeeze yakıtı"
                             else -> "shortlar ödüyor"
-                        } + " • 24s " + fmtPct(f.change24hPct)
+                        } + " • 24s " + fmtPct(f.change24hPct),
+                        verdict = false to (f.fundingPct < 0)
                     ) { onCoin(f.symbol) }
                 }
             }
@@ -448,7 +459,10 @@ fun ScannerScreen(
                         metric = String.format(Locale.US, "%.1fx", v.ratio),
                         metricColor = Accent,
                         subline = "Fiyat " + fmtPrice(v.price) +
-                            " • son 1s " + fmtPct(v.change1hPct)
+                            " • son 1s " + fmtPct(v.change1hPct),
+                        verdict = (v.ratio >= 5.0 &&
+                            kotlin.math.abs(v.change1hPct) >= 2.0) to
+                            (v.change1hPct >= 0)
                     ) { onCoin(v.symbol) }
                 }
             }
@@ -471,7 +485,8 @@ fun ScannerScreen(
                         metricColor = Accent,
                         subline = "Fiyat " + fmtPrice(c.price) +
                             " • trend (4s) " + c.trend +
-                            " • hacim " + String.format(Locale.US, "%.2fx", c.volumeRatio)
+                            " • hacim " + String.format(Locale.US, "%.2fx", c.volumeRatio),
+                        verdict = false to (c.trend == "yukarı")
                     ) { onCoin(c.symbol) }
                 }
             }
@@ -503,7 +518,8 @@ fun ScannerScreen(
                         metricColor = if (e.longLiquidated) Red else Green,
                         subline = (if (e.longLiquidated) "LONG likide" else "SHORT likide") +
                             " • " + e.exchange + " • " + fmtPrice(e.price) +
-                            " • " + fmtDateTime(e.timeMs)
+                            " • " + fmtDateTime(e.timeMs),
+                        verdict = false to e.longLiquidated
                     ) { onCoin(e.symbol) }
                 }
             }
@@ -518,7 +534,8 @@ fun ScannerScreen(
                         metric = (if (w.buy) "ALIM " else "SATIM ") +
                             String.format(Locale.US, "%,.0f\$", w.quoteValue),
                         metricColor = if (w.buy) Green else Red,
-                        subline = fmtPrice(w.price) + " • " + fmtDateTime(w.timeMs)
+                        subline = fmtPrice(w.price) + " • " + fmtDateTime(w.timeMs),
+                        verdict = false to w.buy
                     ) { onCoin(w.symbol) }
                 }
             }
@@ -552,7 +569,8 @@ fun ScannerScreen(
                             fmtPrice(w.askWallPrice) + " (" +
                                 fmtPct(w.askDistancePct ?: 0.0) + ", " +
                                 String.format(Locale.US, "%,.0f\$", w.askWallUsd) + ")"
-                        } else "yok"
+                        } else "yok",
+                        verdict = false to bidStronger
                     ) { onCoin(w.symbol) }
                 }
             }
@@ -571,7 +589,8 @@ fun ScannerScreen(
                             e.ratio > 1.0 -> "long ağırlıklı"
                             e.ratio <= 0.5 -> "hesapların çoğu short, kalabalık short"
                             else -> "short ağırlıklı"
-                        } + " • 24s " + fmtPct(e.change24hPct)
+                        } + " • 24s " + fmtPct(e.change24hPct),
+                        verdict = false to (e.ratio < 1.0)
                     ) { onCoin(e.symbol) }
                 }
             }
@@ -589,7 +608,8 @@ fun ScannerScreen(
                         symbol = listing.symbol,
                         metric = "YENİ",
                         metricColor = Green,
-                        subline = "İlk görülme " + fmtDateTime(listing.firstSeenMs)
+                        subline = "İlk görülme " + fmtDateTime(listing.firstSeenMs),
+                        verdict = false to true
                     ) { onCoin(listing.symbol) }
                 }
                 items(statusFlags) { flag ->
@@ -1402,8 +1422,55 @@ fun OtherScreen(
                                         }
                                     )
                                 }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Scalp GİR bildirimi",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Arka planda 5dk yön + 1dk giriş tarar; " +
+                                                "net fırsat olursa GİR bildirimi gönderir.",
+                                            color = Muted, fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.scalpAlertsEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onSettingsChange(
+                                                settings.copy(
+                                                    scalpAlertsEnabled = enabled
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Scalp ses + titreşim",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Scalp sekmesinde yeni GİR çıkınca " +
+                                                "ses ve titreşimle uyarır.",
+                                            color = Muted, fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.scalpSoundEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onSettingsChange(
+                                                settings.copy(
+                                                    scalpSoundEnabled = enabled
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
                                 if ((settings.alertsEnabled ||
-                                        settings.breakoutAlertsEnabled) &&
+                                        settings.breakoutAlertsEnabled ||
+                                        settings.scalpAlertsEnabled) &&
                                     !Alerts.hasPermission(context)
                                 ) {
                                     Text(

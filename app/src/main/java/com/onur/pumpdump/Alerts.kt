@@ -54,9 +54,15 @@ object Alerts {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun notify(context: Context, key: String, title: String, text: String) {
+    fun notify(
+        context: Context,
+        key: String,
+        title: String,
+        text: String,
+        dedupeMs: Long = DEDUPE_MS
+    ) {
         if (!hasPermission(context)) return
-        if (Prefs.wasAlertedRecently(context, key, DEDUPE_MS)) return
+        if (Prefs.wasAlertedRecently(context, key, dedupeMs)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
@@ -101,12 +107,16 @@ class AlertWorker(
         // Price alarms are checked even if setup alerts are off.
         checkPriceAlarms()
         if (settings.breakoutAlertsEnabled) checkBreakouts(settings)
-        if (!settings.alertsEnabled) return Result.success()
+        if (!settings.alertsEnabled && !settings.scalpAlertsEnabled) {
+            return Result.success()
+        }
         val scanner = try {
             Repository.loadAlertScan(settings)
         } catch (e: Exception) {
             return Result.retry()
         }
+        if (settings.scalpAlertsEnabled) checkScalp(settings, scanner)
+        if (!settings.alertsEnabled) return Result.success()
         for (c in scanner.early) {
             Alerts.notify(
                 applicationContext,
@@ -177,6 +187,60 @@ class AlertWorker(
             // Top picks are best-effort; other alerts already went out.
         }
         return Result.success()
+    }
+
+    /**
+     * Scalp GİR notifications: same 5m-direction / 1m-entry logic as the
+     * Scalp tab, on watchlist + scanner candidates (cap 60). Dedupe 1h
+     * per coin+direction. Score is a confidence score, never a guarantee.
+     */
+    private suspend fun checkScalp(
+        settings: AppSettings,
+        scanner: Repository.Scanner
+    ) {
+        try {
+            val perpetuals = BinanceApi.perpetualSymbols()
+            val (watchSymbols, _) =
+                Repository.resolveWatchlist(settings.watchlistNames, perpetuals)
+            val symbols = Repository.scalpSymbols(watchSymbols, scanner, null)
+            if (symbols.isEmpty()) return
+            val picks = try {
+                Repository.loadAlertTopPicks(settings, scanner)
+            } catch (e: Exception) {
+                null
+            }
+            val confluenceScores = mutableMapOf<String, Int>()
+            picks?.let { p ->
+                (p.dipLongs + p.tepeShorts).forEach {
+                    confluenceScores[it.symbol] = it.score
+                }
+            }
+            val result = Repository.loadScalp(
+                symbols, confluenceScores, force = true
+            )
+            for (signal in result.signals) {
+                Alerts.notify(
+                    applicationContext,
+                    key = "scalp_" + signal.symbol +
+                        if (signal.isLong) "_long" else "_short",
+                    title = (if (signal.isLong) "GİR LONG: " else "GİR SHORT: ") +
+                        baseName(signal.symbol) + " (skor " + signal.score + ")",
+                    text = "Giriş " + fmtPrice(signal.entryPrice) +
+                        ", stop " + fmtPrice(signal.stopPrice) +
+                        ", hedef " + fmtPrice(signal.targetPrice) +
+                        ", pozisyon ~" +
+                        String.format(
+                            java.util.Locale.US, "%,.0f",
+                            signal.positionFor10UsdRisk
+                        ) +
+                        "\$. " + signal.reason +
+                        ". Güven skoru garanti değil, fren: 10\$ risk.",
+                    dedupeMs = 60 * 60 * 1000L
+                )
+            }
+        } catch (e: Exception) {
+            // Scalp alerts are best-effort; other alerts still run.
+        }
     }
 
     /** Watchlist support/resistance break with 1h close confirmation. */

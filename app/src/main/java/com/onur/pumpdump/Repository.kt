@@ -377,6 +377,65 @@ object Repository {
         }
     }
 
+    // ----- scalp (5m direction, 1m entry) -----
+
+    private var scalpCache: ScalpResult? = null
+    private var scalpCacheAtMs: Long = 0L
+    private var scalpCacheKey: String = ""
+
+    /** Watchlist + scanner candidates + biggest movers, capped at 60. */
+    fun scalpSymbols(
+        watchSymbols: List<String>,
+        scanner: Scanner?,
+        universe: Universe?
+    ): List<String> {
+        val pool = LinkedHashSet<String>()
+        pool.addAll(watchSymbols)
+        scanner?.let { s ->
+            s.early.forEach { pool.add(it.symbol) }
+            s.shorts.forEach { pool.add(it.symbol) }
+            s.dips.forEach { pool.add(it.symbol) }
+            s.wicks.forEach { pool.add(it.symbol) }
+            s.volumeSpikes.forEach { pool.add(it.symbol) }
+            s.fundingExtremes.forEach { pool.add(it.symbol) }
+            s.lsExtremes.forEach { pool.add(it.symbol) }
+            s.squeezes.forEach { pool.add(it.symbol) }
+        }
+        universe?.stats
+            ?.sortedByDescending { kotlin.math.abs(it.ticker?.change24hPct ?: 0.0) }
+            ?.forEach { pool.add(it.symbol) }
+        return pool.take(60)
+    }
+
+    /**
+     * Scalp scan: 5m + 1m klines for up to 60 symbols (parallel batches
+     * via [BinanceApi.klinesBatch]). Result cached 30s per symbol set so
+     * the tab's 30s auto-refresh never double-fetches.
+     */
+    suspend fun loadScalp(
+        symbols: List<String>,
+        confluenceScores: Map<String, Int> = emptyMap(),
+        force: Boolean = false
+    ): ScalpResult {
+        val key = symbols.joinToString(",")
+        val now = System.currentTimeMillis()
+        val cached = scalpCache
+        if (!force && cached != null && key == scalpCacheKey &&
+            now - scalpCacheAtMs < 30_000L
+        ) {
+            return cached
+        }
+        val m5Map = BinanceApi.klinesBatch(symbols, "5m", 60)
+        val m1Map = BinanceApi.klinesBatch(symbols, "1m", 60)
+        val result = withContext(Dispatchers.Default) {
+            Scalp.evaluateAll(symbols, m5Map, m1Map, confluenceScores)
+        }
+        scalpCache = result
+        scalpCacheAtMs = System.currentTimeMillis()
+        scalpCacheKey = key
+        return result
+    }
+
     suspend fun loadProPanel(symbol: String, daily: List<Candle>): ProPanel = coroutineScope {
         val m15 = async { runCatching { BinanceApi.klines(symbol, "15m", 120) }.getOrDefault(emptyList()) }
         val h1 = async { runCatching { BinanceApi.klines(symbol, "1h", 120) }.getOrDefault(emptyList()) }

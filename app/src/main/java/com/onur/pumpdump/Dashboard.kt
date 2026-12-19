@@ -355,6 +355,8 @@ private fun PickHeroCard(
                 Text("Tarama bekleniyor…", color = Muted, fontSize = 13.sp)
             }
             picks.isEmpty() -> {
+                VerdictBadge(gir = false, isLong = isLong, big = true)
+                Spacer(Modifier.height(6.dp))
                 Text(
                     "Şu an güçlü aday yok, bekle.",
                     color = Amber, fontWeight = FontWeight.Bold, fontSize = 14.sp
@@ -390,6 +392,7 @@ private fun PickHeroCard(
                     PickRow(
                         pick = pick,
                         color = color,
+                        threshold = threshold,
                         expanded = expandedSymbol == pick.symbol,
                         onToggleDetail = {
                             expandedSymbol =
@@ -419,11 +422,27 @@ private fun PickHeroCard(
 private fun PickRow(
     pick: TopPick,
     color: Color,
+    threshold: Int,
     expanded: Boolean,
     onToggleDetail: () -> Unit,
     onCoin: () -> Unit
 ) {
     Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VerdictBadge(
+                gir = pick.girMi(threshold),
+                isLong = pick.direction == PickDirection.DIP_LONG,
+                big = true
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                pick.verdictReason(threshold),
+                color = if (pick.girMi(threshold)) color else Amber,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

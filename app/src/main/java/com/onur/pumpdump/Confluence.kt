@@ -1336,7 +1336,8 @@ object Confluence {
                 targetPrice = target,
                 positionFor10UsdRisk = position,
                 triggerText = trigger,
-                components = scored.components
+                components = scored.components,
+                triggerActive = ctx.sweepRecent7 == true || ctx.early != null
             )
         } else {
             // Stop above the wick high / recent high, clamped to 3-12%.
@@ -1381,7 +1382,8 @@ object Confluence {
                 targetPrice = target,
                 positionFor10UsdRisk = position,
                 triggerText = trigger,
-                components = scored.components
+                components = scored.components,
+                triggerActive = ctx.short?.exhaustionTrigger == true
             )
         }
     }

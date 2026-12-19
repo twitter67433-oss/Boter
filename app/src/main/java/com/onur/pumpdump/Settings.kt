@@ -7,6 +7,10 @@ data class AppSettings(
     val earlyMinChange8hPct: Double = 8.0,
     val alertsEnabled: Boolean = false,
     val breakoutAlertsEnabled: Boolean = false,
+    /** Background scalp GİR notifications (same worker). */
+    val scalpAlertsEnabled: Boolean = false,
+    /** Sound + vibration in-app when a new scalp GİR appears. */
+    val scalpSoundEnabled: Boolean = true,
     val watchlistNames: List<String> = Repository.defaultWatchlistNames
 )
 
@@ -24,6 +28,8 @@ object Prefs {
             earlyMinChange8hPct = p.getFloat("earlyMin8h", 8f).toDouble(),
             alertsEnabled = p.getBoolean("alertsEnabled", false),
             breakoutAlertsEnabled = p.getBoolean("breakoutAlerts", false),
+            scalpAlertsEnabled = p.getBoolean("scalpAlerts", false),
+            scalpSoundEnabled = p.getBoolean("scalpSound", true),
             watchlistNames = watch
         )
     }
@@ -34,6 +40,8 @@ object Prefs {
             .putFloat("earlyMin8h", settings.earlyMinChange8hPct.toFloat())
             .putBoolean("alertsEnabled", settings.alertsEnabled)
             .putBoolean("breakoutAlerts", settings.breakoutAlertsEnabled)
+            .putBoolean("scalpAlerts", settings.scalpAlertsEnabled)
+            .putBoolean("scalpSound", settings.scalpSoundEnabled)
             .putString("watchlist", settings.watchlistNames.joinToString(","))
             .apply()
     }

@@ -89,6 +89,32 @@ Veri kaynağı ekranda yazar. Önce `www.binance.com`, olmazsa
 `fapi.binance.com` denenir. Veri alınamazsa uygulama hata gösterir,
 uydurma veri göstermez.
 
+## v1.3 yenilikleri
+
+- **Scalp sekmesi** (⚡, alt menüde 6 bölüm): 5dk mumlar yönü, 1dk
+  mumlar giriş zamanlamasını belirler. Takip listesi + tarayıcı
+  adayları + en hareketli coinler (en fazla 60) 30 saniyede bir
+  taranır, geri sayım gösterilir.
+- **Net karar dili**: sadece 5dk yön + 1dk tetik aynı anda tutar ve
+  birleşik skor eşiği geçerse büyük **GİR LONG** (yeşil) /
+  **GİR SHORT** (kırmızı) kartı çıkar: giriş, stop, hedef, 10 dolar
+  riskle pozisyon ve tek satır sebep. Fırsat yoksa tek sakin ekran:
+  **"Şu an girme — fırsat yok"** ve en yakın coin + eksik şart.
+  Teknik detay karta dokununca açılan coin detayında.
+- Yeni GİR çıkınca ses + titreşim (Diğer > Ayarlar'dan kapatılır).
+- **Özet kartlarında da GİR/GİRME**: Dip Long ve Tepe Short
+  adaylarında skor eşiği + tetik tutuyorsa büyük GİR, tutmuyorsa
+  **GİRME — bekle** rozeti ve tek satır sebep; skor detayı dokunma
+  arkasında. Aday yoksa kart GİRME der.
+- **Yakala satırlarında küçük GİR/GİRME rozeti**: erken yükseliş,
+  short (tetik şartıyla), dip long, iğne kategorilerinde şartlar
+  tutarsa GİR; fonlama/duvar/balina gibi tek başına yetmeyen
+  kategorilerde her zaman GİRME.
+- Arka plan uyarılarına **Scalp GİR bildirimi** eklendi (aynı mantık,
+  coin+yön başına 1 saat tekilleştirme; Ayarlar'dan açılır).
+- Skor güven skorudur, **garanti değildir**; fren hatırlatması her
+  ekranda durur.
+
 ## v1.2 yenilikleri
 
 - **Yeni tasarım**: altta 5 bölümlü gezinme çubuğu (Özet, Yakala,

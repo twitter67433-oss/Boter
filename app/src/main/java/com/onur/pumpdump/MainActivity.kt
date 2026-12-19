@@ -92,7 +92,7 @@ fun App() {
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf(Prefs.load(context)) }
     val cached = remember { DiskCache.load(context) }
-    // 0 Özet, 1 Yakala, 2 Takip, 3 Katalog, 4 Diğer
+    // 0 Özet, 1 Scalp, 2 Yakala, 3 Takip, 4 Katalog, 5 Diğer
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var universe by remember { mutableStateOf(cached?.universe) }
     var scanner by remember { mutableStateOf(cached?.scanner) }
@@ -143,7 +143,9 @@ fun App() {
         val old = settings
         settings = newSettings
         Prefs.save(context, newSettings)
-        if (newSettings.alertsEnabled || newSettings.breakoutAlertsEnabled) {
+        if (newSettings.alertsEnabled || newSettings.breakoutAlertsEnabled ||
+            newSettings.scalpAlertsEnabled
+        ) {
             if (Build.VERSION.SDK_INT >= 33 && !Alerts.hasPermission(context)) {
                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -284,7 +286,9 @@ fun App() {
     }
 
     LaunchedEffect(Unit) {
-        if (settings.alertsEnabled || settings.breakoutAlertsEnabled) {
+        if (settings.alertsEnabled || settings.breakoutAlertsEnabled ||
+            settings.scalpAlertsEnabled
+        ) {
             Alerts.schedule(context)
         }
         // Score the cached snapshot right away so Özet is not empty
@@ -306,7 +310,7 @@ fun App() {
 
     // Scanner (and scores) auto-refresh every 3 minutes while
     // Özet or Yakala is open; switching between them keeps the countdown.
-    val autoRefresh = tab == 0 || tab == 1
+    val autoRefresh = tab == 0 || tab == 2
     LaunchedEffect(autoRefresh) {
         if (!autoRefresh) {
             nextRefreshSec = null
@@ -392,7 +396,7 @@ fun App() {
             }
 
             val u = universe
-            if (error != null && u != null && tab != 4) {
+            if (error != null && u != null && tab != 5) {
                 Text(
                     error ?: "",
                     color = Red, fontSize = 12.sp,
@@ -402,7 +406,7 @@ fun App() {
 
             Box(modifier = Modifier.weight(1f)) {
                 when {
-                    tab == 4 -> OtherScreen(u, settings) { applySettings(it) }
+                    tab == 5 -> OtherScreen(u, settings) { applySettings(it) }
                     u == null && error != null && !loading -> {
                         Column(
                             modifier = Modifier
@@ -444,7 +448,15 @@ fun App() {
                         ) { symbol ->
                             selected = u.stats.firstOrNull { it.symbol == symbol }
                         }
-                        1 -> ScannerScreen(
+                        1 -> ScalpScreen(
+                            universe = u,
+                            scanner = scanner,
+                            topPicks = topPicks,
+                            settings = settings
+                        ) { symbol ->
+                            selected = u.stats.firstOrNull { it.symbol == symbol }
+                        }
+                        2 -> ScannerScreen(
                             scanner = scanner,
                             scanning = scanning,
                             newListings = newListings,
@@ -453,7 +465,7 @@ fun App() {
                         ) { symbol ->
                             selected = u.stats.firstOrNull { it.symbol == symbol }
                         }
-                        2 -> WatchlistScreen(u, settings, { applySettings(it) }) {
+                        3 -> WatchlistScreen(u, settings, { applySettings(it) }) {
                             selected = it
                         }
                         else -> CatalogScreen(u, settings.pumpThresholdPct) {
@@ -465,6 +477,7 @@ fun App() {
 
             val destinations = listOf(
                 "⌂" to "Özet",
+                "⚡" to "Scalp",
                 "◎" to "Yakala",
                 "★" to "Takip",
                 "▦" to "Katalog",

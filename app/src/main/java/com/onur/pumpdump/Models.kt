@@ -276,7 +276,9 @@ data class TopPick(
     val targetPrice: Double,
     val positionFor10UsdRisk: Double,
     val triggerText: String,
-    val components: List<ScoreComponent>
+    val components: List<ScoreComponent>,
+    /** True when the entry trigger is already active (not just watch). */
+    val triggerActive: Boolean = false
 )
 
 /**
@@ -293,4 +295,40 @@ data class TopPicks(
     val computedAtMs: Long,
     val bestDipScore: Int,
     val bestShortScore: Int
+)
+
+// ---------- scalp (5m direction, 1m entry) ----------
+
+/**
+ * One plain scalp verdict. Only produced when 5m direction and the 1m
+ * entry trigger align and the combined score passes the threshold.
+ * [score] is a confidence score, never a guarantee.
+ */
+data class ScalpSignal(
+    val symbol: String,
+    val isLong: Boolean,
+    val score: Int,
+    val entryPrice: Double,
+    val stopPrice: Double,
+    val targetPrice: Double,
+    /** USD position size so that hitting the stop risks 10 USD. */
+    val positionFor10UsdRisk: Double,
+    /** One short Turkish line, no technical dump. */
+    val reason: String
+)
+
+/** Closest coin that did not pass, with the one thing missing. */
+data class ScalpNearMiss(
+    val symbol: String,
+    val isLong: Boolean,
+    val score: Int,
+    val missingText: String
+)
+
+data class ScalpResult(
+    val signals: List<ScalpSignal>,
+    val nearMiss: ScalpNearMiss?,
+    val scannedCount: Int,
+    val computedAtMs: Long,
+    val threshold: Int
 )

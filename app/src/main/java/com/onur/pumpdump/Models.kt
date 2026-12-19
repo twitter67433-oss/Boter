@@ -39,7 +39,9 @@ data class CoinStats(
     val avgDumpDays: Double?,
     val cycleDays: Double?,
     val sweepCount: Int,
-    val lastSweepTime: Long?
+    val lastSweepTime: Long?,
+    /** Available daily history in days (<365 for newly listed coins). */
+    val historyDays: Int = daily.size
 )
 
 data class CrashedCoin(
@@ -49,7 +51,8 @@ data class CrashedCoin(
     val currentPrice: Double,
     val dropPct: Double,
     val runUpMultiple: Double,
-    val daysSincePeak: Int
+    val daysSincePeak: Int,
+    val historyDays: Int = 365
 )
 
 data class EarlyCandidate(
@@ -116,5 +119,123 @@ data class ProPanel(
     val oiChange24hPct: Double?,
     val longShortRatio: Double?,
     val high1y: Double?,
-    val low1y: Double?
+    val low1y: Double?,
+    val liqZones: List<LiqZone> = emptyList(),
+    val whales: List<WhaleTrade> = emptyList(),
+    val whaleBuyQuote1h: Double = 0.0,
+    val whaleSellQuote1h: Double = 0.0
+)
+
+/** Estimated stop/liquidation zone. NOT a real liquidation map. */
+data class LiqZone(
+    val price: Double,
+    val above: Boolean,
+    val distancePct: Double,
+    val reason: String,
+    val strength: Int
+)
+
+data class WhaleTrade(
+    val symbol: String,
+    val price: Double,
+    val quoteValue: Double,
+    val buy: Boolean,
+    val timeMs: Long
+)
+
+data class PriceAlarm(
+    val id: Long,
+    val symbol: String,
+    val targetPrice: Double,
+    val above: Boolean,
+    val createdAtMs: Long,
+    val active: Boolean = true
+)
+
+data class TradeEntry(
+    val id: Long,
+    val dateMs: Long,
+    val symbol: String,
+    val isLong: Boolean,
+    val entryPrice: Double,
+    val exitPrice: Double,
+    val positionUsd: Double,
+    val commissionUsd: Double
+) {
+    val netPnlUsd: Double
+        get() {
+            if (entryPrice <= 0) return -commissionUsd
+            val move = (exitPrice / entryPrice - 1.0) * if (isLong) 1.0 else -1.0
+            return positionUsd * move - commissionUsd
+        }
+}
+
+data class NewListing(
+    val symbol: String,
+    val firstSeenMs: Long
+)
+
+/** One real liquidation print from a public exchange feed. */
+data class LiquidationEvent(
+    val exchange: String,
+    val symbol: String,
+    /** True if a long position was liquidated. */
+    val longLiquidated: Boolean,
+    val price: Double,
+    /** Approximate USD value (OKX uses contract value from instruments). */
+    val quoteValue: Double,
+    val timeMs: Long
+)
+
+data class FundingExtreme(
+    val symbol: String,
+    val fundingPct: Double,
+    val change24hPct: Double
+)
+
+data class VolumeSpike(
+    val symbol: String,
+    val price: Double,
+    val ratio: Double,
+    val change1hPct: Double
+)
+
+data class MarketMood(
+    val btcDominancePct: Double?,
+    val fearGreed: Int?,
+    val fearGreedLabel: String?,
+    val btcChange24hPct: Double?
+)
+
+data class BacktestResult(
+    val setup: String,
+    val samples: Int,
+    val hits: Int
+) {
+    val hitRatePct: Double
+        get() = if (samples == 0) 0.0 else hits * 100.0 / samples
+}
+
+data class SqueezeCandidate(
+    val symbol: String,
+    val price: Double,
+    val bandwidthPercentile: Double,
+    val trend: String,
+    val volumeRatio: Double
+)
+
+data class DepthWalls(
+    val symbol: String,
+    val bidWallPrice: Double?,
+    val bidWallUsd: Double,
+    val bidDistancePct: Double?,
+    val askWallPrice: Double?,
+    val askWallUsd: Double,
+    val askDistancePct: Double?
+)
+
+data class LsExtreme(
+    val symbol: String,
+    val ratio: Double,
+    val change24hPct: Double
 )

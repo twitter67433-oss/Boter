@@ -128,6 +128,118 @@ object BinanceApi {
         }.awaitAll().toMap()
     }
 
+    /** All USDT perpetual symbols with their exchangeInfo status (TRADING, SETTLING, ...). */
+    suspend fun symbolStatuses(): Map<String, String> {
+        val json = JSONObject(get("/fapi/v1/exchangeInfo"))
+        val arr = json.getJSONArray("symbols")
+        val result = mutableMapOf<String, String>()
+        for (i in 0 until arr.length()) {
+            val s = arr.getJSONObject(i)
+            if (s.optString("contractType") == "PERPETUAL" &&
+                s.optString("quoteAsset") == "USDT"
+            ) {
+                result[s.getString("symbol")] = s.optString("status")
+            }
+        }
+        return result
+    }
+
+    /** Recent aggregated trades, newest last. Empty list if unavailable. */
+    suspend fun aggTrades(symbol: String, limit: Int = 500): List<WhaleTrade> = try {
+        val arr = JSONArray(get("/fapi/v1/aggTrades?symbol=$symbol&limit=$limit"))
+        val result = mutableListOf<WhaleTrade>()
+        for (i in 0 until arr.length()) {
+            val t = arr.getJSONObject(i)
+            val price = t.optString("p").toDoubleOrNull() ?: continue
+            val qty = t.optString("q").toDoubleOrNull() ?: continue
+            // m=true means buyer is maker, so the taker sold.
+            result.add(
+                WhaleTrade(
+                    symbol = symbol,
+                    price = price,
+                    quoteValue = price * qty,
+                    buy = !t.optBoolean("m"),
+                    timeMs = t.optLong("T")
+                )
+            )
+        }
+        result
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** Funding rate percent for every symbol (premiumIndex without symbol). */
+    suspend fun allFundingPct(): Map<String, Double> = try {
+        val arr = JSONArray(get("/fapi/v1/premiumIndex"))
+        val result = mutableMapOf<String, Double>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val rate = o.optString("lastFundingRate").toDoubleOrNull()
+            if (rate != null) result[o.optString("symbol")] = rate * 100.0
+        }
+        result
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    private fun getUrlBlocking(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("User-Agent", "PumpDumpAnaliz/1.1")
+        if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
+        return conn.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    /**
+     * Market mood from public sources: CoinGecko global (BTC dominance),
+     * alternative.me Fear & Greed, BTC 24h from Binance ticker passed in.
+     * Any failing source becomes null, labelled "veri yok" in UI.
+     */
+    suspend fun marketMood(btcChange24hPct: Double?): MarketMood =
+        withContext(Dispatchers.IO) {
+            var dominance: Double? = null
+            var fearGreed: Int? = null
+            var fearLabel: String? = null
+            try {
+                val json = JSONObject(getUrlBlocking("https://api.coingecko.com/api/v3/global"))
+                dominance = json.getJSONObject("data")
+                    .getJSONObject("market_cap_percentage")
+                    .optDouble("btc").takeIf { it > 0 }
+            } catch (e: Exception) {
+                // source unavailable
+            }
+            try {
+                val json = JSONObject(getUrlBlocking("https://api.alternative.me/fng/?limit=1"))
+                val first = json.getJSONArray("data").getJSONObject(0)
+                fearGreed = first.optString("value").toIntOrNull()
+                fearLabel = first.optString("value_classification")
+            } catch (e: Exception) {
+                // source unavailable
+            }
+            MarketMood(dominance, fearGreed, fearLabel, btcChange24hPct)
+        }
+
+    /** Order book snapshot: bids/asks as (price, quantity) pairs. */
+    suspend fun depth(
+        symbol: String,
+        limit: Int = 100
+    ): Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> = try {
+        val json = JSONObject(get("/fapi/v1/depth?symbol=$symbol&limit=$limit"))
+        fun parse(key: String): List<Pair<Double, Double>> {
+            val arr = json.optJSONArray(key) ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val level = arr.getJSONArray(i)
+                val price = level.optString(0).toDoubleOrNull()
+                val qty = level.optString(1).toDoubleOrNull()
+                if (price != null && qty != null) price to qty else null
+            }
+        }
+        parse("bids") to parse("asks")
+    } catch (e: Exception) {
+        emptyList<Pair<Double, Double>>() to emptyList()
+    }
+
     /** Funding rate in percent, null if unavailable. */
     suspend fun fundingPct(symbol: String): Double? = try {
         val json = JSONObject(get("/fapi/v1/premiumIndex?symbol=$symbol"))

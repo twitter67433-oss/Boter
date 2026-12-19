@@ -35,6 +35,39 @@ git push -u origin main
 Push sonrası Actions otomatik çalışır ve APK üretilir. Elle çalıştırmak
 istersen: Actions > Build APK > **Run workflow**.
 
+## v1.1 yenilikleri
+
+- **Bütün coinler**: Döngü ve Çökmüş katalogları artık tüm USDT
+  perpetual'ları (~514 coin) kapsar; aşamalı yüklenir, ilerleme çubuğu
+  gösterilir, sonuçlar disk önbelleğine alınır (tekrar açılış hızlı).
+  Yeni listelenen coinlerde mevcut geçmiş kullanılır ve etiketlenir.
+- **Arka plan uyarıları**: 30 dakikada bir tarama (WorkManager);
+  erken yükseliş, SHORT tetiği, iğne tekrarı, fiyat alarmı ve
+  destek/direnç kırılımında bildirim. Diğer sekmesinden açılır,
+  Android 13+ bildirim izni ister. Aynı coin+setup 6 saatte bir
+  tekrar bildirilmez.
+- **Gerçek likidasyon akışı**: Binance (`!forceOrder@arr`), Bybit
+  (`allLiquidation`) ve OKX (`liquidation-orders`) herkese açık
+  WebSocket'leri, uygulama açıkken. Borsa etiketi ve saat gösterilir.
+  Tahmini likidasyon bölgeleri ayrıca ve açıkça "tahmini" diye gösterilir;
+  gerçek likidasyon haritası değildir.
+- **Balina hareketleri**: büyük aggTrades (son 1s alım/satım ayrımı).
+- **Fonlama aşırılıkları, hacim patlaması radarı, volatilite sıkışması,
+  emir defteri duvarları, long/short oranı aşırılıkları** ve
+  **piyasa havası** (BTC dominansı CoinGecko, Korku/Açgözlülük
+  alternative.me, BTC 24s Binance).
+- **Isı haritası**: tüm coinler 24s değişimine göre renkli kareler.
+- **Takip listesi düzenleme**, **ayarlar** (pump eşiği %30/50/100,
+  erken yükseliş alt sınırı), **fiyat alarmları**, **işlem günlüğü**
+  (net PnL, +50/-50 fren ve 3 işlem kontrolü), **pozisyon hesaplayıcı**
+  ve **geri test** (günlük veriyle yaklaşık, örnek sayısı gösterilir).
+- **Yeni listelenenler**: exchangeInfo karşılaştırmasından tespit edilir,
+  resmi duyuru değildir.
+- **Ana ekran widget'ı**: BTC 24s, en iyi erken yükseliş ve SHORT adayı,
+  son güncelleme; dokununca uygulama açılır.
+- Coin detayında son 90 gün mum grafiği, pump/dump işaretleriyle.
+- Yakala sekmesi açıkken 3 dakikada bir otomatik yenilenir.
+
 ## Uygulamada ne var?
 
 - **Yakala**: erken yükseliş (gece başlayıp 8 saatte yavaş yavaş +%8-40
@@ -58,9 +91,15 @@ uydurma veri göstermez.
 
 ## Sınırlar
 
-- Tarama hacme göre en büyük 100 USDT perpetual + takip listesiyle yapılır;
-  çökmüş katalog bu evren içindedir, bütün coinler taranmaz.
-- Pump tanımı: 14 gün içinde dipten zirveye %50 üstü yükseliş.
+- Döngü/Çökmüş tüm USDT perpetual'ları kapsar. Yakala tarayıcısı tüm
+  coinleri 24s ticker ile ön tarar, saatlik/15dk detayı adaylara ve
+  takip listesine bakar; taranan/detaylı sayıları ekranda yazar.
+- Likidasyon akışı sadece uygulama açıkken çalışır; Binance akışı
+  sembol başına saniyede en fazla bir baskı verdiği için eksik sayar.
+  OKX USD değerleri kontrat değerinden yaklaşık hesaplanır.
+- Geri test günlük mumla yaklaşık yapılır, saatlik setup'ların birebir
+  aynısı değildir.
+- Pump tanımı: 14 gün içinde dipten zirveye seçili eşik (%30/50/100) üstü yükseliş.
   Dump tanımı: zirveden -%30 kapanış.
 - Geçmiş döngü gelecekte tekrar edecek diye bir garanti yoktur.
 - Fren hatırlatması uygulamada sabittir: işlem başına 10 dolar risk,

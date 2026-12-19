@@ -239,3 +239,58 @@ data class LsExtreme(
     val ratio: Double,
     val change24hPct: Double
 )
+
+// ---------- confluence top picks ----------
+
+/** Direction of a confluence pick: dip long vs overextended-top short. */
+enum class PickDirection { DIP_LONG, TEPE_SHORT }
+
+/**
+ * One transparent scoring component. [passed] = null means "veri yok"
+ * (no data): the component earns 0 and its [maxPoints] is excluded from
+ * the normalization denominator.
+ */
+data class ScoreComponent(
+    val label: String,
+    val passed: Boolean?,
+    val valueText: String,
+    val points: Double,
+    val maxPoints: Double
+)
+
+/**
+ * Strongest combined-signal candidate. [score] is a confidence score
+ * (güven skoru) out of 100, never a guarantee. Entry/stop/target are
+ * levels derived from base/wick structure; [positionFor10UsdRisk] is the
+ * USD position size so that hitting the stop risks 10 USD.
+ */
+data class TopPick(
+    val symbol: String,
+    val direction: PickDirection,
+    val score: Int,
+    val price: Double,
+    val change24hPct: Double,
+    val entryLow: Double,
+    val entryHigh: Double,
+    val stopPrice: Double,
+    val targetPrice: Double,
+    val positionFor10UsdRisk: Double,
+    val triggerText: String,
+    val components: List<ScoreComponent>
+)
+
+/**
+ * Ranked confluence picks. Only picks with score >= [threshold] are
+ * listed (top 5 per direction). [bestDipScore]/[bestShortScore] are the
+ * best raw scores even below threshold (0 if none rankable), so the UI
+ * can honestly say "şu an güçlü aday yok, bekle".
+ */
+data class TopPicks(
+    val dipLongs: List<TopPick>,
+    val tepeShorts: List<TopPick>,
+    val threshold: Int,
+    val scannedCount: Int,
+    val computedAtMs: Long,
+    val bestDipScore: Int,
+    val bestShortScore: Int
+)

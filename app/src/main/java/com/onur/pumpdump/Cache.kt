@@ -289,6 +289,7 @@ object DiskCache {
         return root
             .put("dips", dips).put("wicks", wicks)
             .put("scanned", s.scannedCount).put("detailed", s.detailedCount)
+            .put("detailedSymbols", JSONArray(s.detailedSymbols))
             .put("loadedAt", s.loadedAtMs)
     }
 
@@ -381,7 +382,12 @@ object DiskCache {
                     o.getString("symbol"), o.optDouble("ratio"),
                     o.optDouble("change24h")
                 )
-            }
+            },
+            // Tolerant of old caches written before this field existed.
+            detailedSymbols = root.optJSONArray("detailedSymbols")?.let { a ->
+                (0 until a.length()).map { a.optString(it) }
+                    .filter { it.isNotEmpty() }
+            } ?: emptyList()
         )
     }
 }

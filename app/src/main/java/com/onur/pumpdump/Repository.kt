@@ -1,7 +1,9 @@
 package com.onur.pumpdump
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 
 object Repository {
 
@@ -39,7 +41,10 @@ object Repository {
         val mood: MarketMood? = null,
         val squeezes: List<SqueezeCandidate> = emptyList(),
         val depthWalls: List<DepthWalls> = emptyList(),
-        val lsExtremes: List<LsExtreme> = emptyList()
+        val lsExtremes: List<LsExtreme> = emptyList(),
+        /** Symbols that got hourly detail fetch, in scan order. Lets the
+         * confluence engine tell "pattern absent" from "not scanned". */
+        val detailedSymbols: List<String> = emptyList()
     )
 
     /** Resolve watchlist names to real USDT perpetual symbols (handles 1000-prefix variants). */
@@ -299,8 +304,77 @@ object Repository {
             mood = mood,
             squeezes = squeezes,
             depthWalls = walls,
-            lsExtremes = lsExtremes
+            lsExtremes = lsExtremes,
+            detailedSymbols = detailed
         )
+    }
+
+    /**
+     * Confluence top picks from the loaded universe + scanner: backtest
+     * follow-through on Dispatchers.Default, real liquidation aggregates
+     * for candidate symbols, then [Confluence.compute]. Score is a
+     * confidence score, never a guarantee; empty lists below threshold
+     * mean "şu an güçlü aday yok, bekle".
+     */
+    suspend fun loadTopPicks(universe: Universe, scanner: Scanner): TopPicks {
+        val candidateSymbols = (
+            scanner.shorts.map { it.symbol } + scanner.dips.map { it.symbol } +
+                scanner.early.map { it.symbol } + scanner.wicks.map { it.symbol } +
+                scanner.volumeSpikes.map { it.symbol } +
+                scanner.fundingExtremes.map { it.symbol } +
+                scanner.lsExtremes.map { it.symbol } +
+                scanner.squeezes.map { it.symbol } +
+                scanner.depthWalls.map { it.symbol } +
+                scanner.whales.map { it.symbol } +
+                universe.crashed.map { it.symbol }
+            ).distinct()
+        val liqAggregates = candidateSymbols.associateWith {
+            LiquidationFeed.aggregate(it)
+        }
+        return withContext(Dispatchers.Default) {
+            val backtests = Analysis.backtestAll(universe.stats)
+            Confluence.compute(
+                stats = universe.stats,
+                crashed = universe.crashed,
+                scanner = scanner,
+                backtests = backtests,
+                liqAggregates = liqAggregates
+            )
+        }
+    }
+
+    /**
+     * Top picks for the background alert worker: daily 365 klines for the
+     * union of scanner candidate symbols (cap 48), no backtest/liquidation
+     * data (those components become "veri yok" and are normalized out).
+     * Same [Confluence.MIN_SCORE] threshold as the UI path.
+     */
+    suspend fun loadAlertTopPicks(settings: AppSettings, scanner: Scanner): TopPicks {
+        val candidateSymbols = (
+            scanner.shorts.map { it.symbol } + scanner.dips.map { it.symbol } +
+                scanner.early.map { it.symbol } + scanner.wicks.map { it.symbol } +
+                scanner.volumeSpikes.map { it.symbol } +
+                scanner.fundingExtremes.map { it.symbol } +
+                scanner.lsExtremes.map { it.symbol } +
+                scanner.squeezes.map { it.symbol } +
+                scanner.depthWalls.map { it.symbol } +
+                scanner.whales.map { it.symbol }
+            ).distinct().take(48)
+        if (candidateSymbols.isEmpty()) {
+            return Confluence.compute(emptyList(), emptyList(), scanner)
+        }
+        val tickers = runCatching { BinanceApi.tickers() }.getOrDefault(emptyMap())
+        val dailyMap = BinanceApi.klinesBatch(candidateSymbols, "1d", 365)
+        val stats = candidateSymbols.mapNotNull { symbol ->
+            val daily = dailyMap[symbol].orEmpty()
+            if (daily.size < 14) null else Analysis.coinStats(
+                symbol, tickers[symbol], daily, settings.pumpThresholdPct
+            )
+        }
+        val crashed = stats.mapNotNull { Analysis.crashed(it.symbol, it.daily) }
+        return withContext(Dispatchers.Default) {
+            Confluence.compute(stats, crashed, scanner)
+        }
     }
 
     suspend fun loadProPanel(symbol: String, daily: List<Candle>): ProPanel = coroutineScope {

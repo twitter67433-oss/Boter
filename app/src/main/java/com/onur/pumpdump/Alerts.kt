@@ -140,6 +140,42 @@ class AlertWorker(
                     "iğne tepesi ${fmtPrice(c.wickHigh)}. İğne öncesi short likide olabilir."
             )
         }
+        // Confluence top picks (score >= MIN_SCORE only). Isolated in
+        // try/catch so a failure here never breaks the other alerts.
+        // The score is a confidence score, never a guarantee.
+        try {
+            val picks = Repository.loadAlertTopPicks(settings, scanner)
+            for (p in picks.dipLongs) {
+                Alerts.notify(
+                    applicationContext,
+                    key = "toppick_dip_${p.symbol}",
+                    title = "En güçlü dip long adayı: ${baseName(p.symbol)} " +
+                        "(skor ${p.score}/100)",
+                    text = "Fiyat ${fmtPrice(p.price)}, giriş " +
+                        "${fmtPrice(p.entryLow)}-${fmtPrice(p.entryHigh)}, " +
+                        "stop ${fmtPrice(p.stopPrice)}, hedef " +
+                        "${fmtPrice(p.targetPrice)}, pozisyon ~" +
+                        String.format(java.util.Locale.US, "%.0f", p.positionFor10UsdRisk) +
+                        "\$. ${p.triggerText}. Güven skoru garanti değil, fren: 10\$ risk."
+                )
+            }
+            for (p in picks.tepeShorts) {
+                Alerts.notify(
+                    applicationContext,
+                    key = "toppick_short_${p.symbol}",
+                    title = "En güçlü tepe short adayı: ${baseName(p.symbol)} " +
+                        "(skor ${p.score}/100)",
+                    text = "Fiyat ${fmtPrice(p.price)}, giriş " +
+                        "${fmtPrice(p.entryLow)}-${fmtPrice(p.entryHigh)}, " +
+                        "stop ${fmtPrice(p.stopPrice)}, hedef " +
+                        "${fmtPrice(p.targetPrice)}, pozisyon ~" +
+                        String.format(java.util.Locale.US, "%.0f", p.positionFor10UsdRisk) +
+                        "\$. ${p.triggerText}. Güven skoru garanti değil, fren: 10\$ risk."
+                )
+            }
+        } catch (e: Exception) {
+            // Top picks are best-effort; other alerts already went out.
+        }
         return Result.success()
     }
 

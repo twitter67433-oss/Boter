@@ -89,6 +89,26 @@ Veri kaynağı ekranda yazar. Önce `www.binance.com`, olmazsa
 `fapi.binance.com` denenir. Veri alınamazsa uygulama hata gösterir,
 uydurma veri göstermez.
 
+## v1.2 yenilikleri
+
+- **Yeni tasarım**: altta 5 bölümlü gezinme çubuğu (Özet, Yakala,
+  Takip, Katalog, Diğer). Her şey tek uzun liste değil; Yakala ve
+  Diğer bölümlerinde kategori çipleriyle tek kategori gösterilir.
+- **Özet ekranı**: piyasa havası, en güçlü dip long ve tepe short
+  adayları, takip listesi özeti, ısı haritası ve likidasyon önizlemesi
+  tek ekranda.
+- **Birleşik güven skoru**: döngü konumu, taban/şişme yapısı, RSI/EMA,
+  fonlama, long/short oranı, OI, hacim, sıkışma, iğne süpürme, balina
+  akışı, likidasyonlar, emir duvarları, destek/direnç mesafesi ve geri
+  test sonucu tek skorda birleşir (100 üzerinden). Her adayın bileşen
+  listesi ✓/✗ ve değerleriyle gösterilir; veri yoksa "veri yok" yazar
+  ve skor mevcut veriye göre normalize edilir.
+- Skor eşiğini (65) geçen aday yoksa uygulama "şu an güçlü aday yok,
+  bekle" der; zorla aday üretmez. **Skor garanti değildir**, en güçlü
+  adayları sıralar. Her adayda giriş bölgesi, stop, hedef ve 10 dolar
+  riskle pozisyon büyüklüğü gösterilir.
+- Arka plan uyarıları aynı eşikle en güçlü adayları da bildirir.
+
 ## Sınırlar
 
 - Döngü/Çökmüş tüm USDT perpetual'ları kapsar. Yakala tarayıcısı tüm

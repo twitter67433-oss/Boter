@@ -2,25 +2,34 @@ package com.onur.pumpdump
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -28,11 +37,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -68,16 +80,20 @@ fun fmtDateTime(ms: Long): String =
 fun baseName(symbol: String): String =
     symbol.removeSuffix("USDT").removePrefix("1000")
 
-// ---------- shared UI ----------
+// ---------- shared UI / design system ----------
+// Screen padding 12dp, gaps 8dp, cards rounded 16dp with subtle border.
+// Type scale: title 20 / section 16 / body 14 / caption 12.
+// Green = long, red = short, amber = warning.
 
 @Composable
 fun CardBox(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     var modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 5.dp)
-        .background(CardBg, RoundedCornerShape(10.dp))
+        .clip(RoundedCornerShape(16.dp))
+        .background(CardBg)
+        .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
     if (onClick != null) modifier = modifier.clickable { onClick() }
-    Box(modifier = modifier.padding(14.dp)) {
+    Box(modifier = modifier.padding(12.dp)) {
         Column { content() }
     }
 }
@@ -88,25 +104,168 @@ fun SectionTitle(text: String) {
         text,
         fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
-        color = Accent,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)
+        color = Color.White,
+        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
     )
 }
 
 @Composable
 fun EmptyText(text: String) {
-    Text(text, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+    Text(
+        text, color = Muted, fontSize = 13.sp,
+        modifier = Modifier.padding(vertical = 6.dp)
+    )
+}
+
+@Composable
+fun NoteText(text: String, color: Color = Muted) {
+    Text(text, color = color, fontSize = 12.sp, lineHeight = 16.sp)
 }
 
 @Composable
 fun StatLine(label: String, value: String, valueColor: Color = Color.White) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp)
+    ) {
         Text(label, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
-// ---------- Yakala (scanner) ----------
+/** Custom chip (no experimental FilterChip): selected = Accent bg, dark text. */
+@Composable
+fun AppChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(percent = 50))
+            .background(if (selected) Accent else CardBg)
+            .border(
+                1.dp,
+                if (selected) Accent else BorderColor,
+                RoundedCornerShape(percent = 50)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) Bg else Muted,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun ChipRow(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    counts: List<Int>? = null
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(labels.indices.toList()) { index ->
+            val count = counts?.getOrNull(index)
+            AppChip(
+                label = if (count != null) labels[index] + " " + count else labels[index],
+                selected = index == selectedIndex
+            ) { onSelect(index) }
+        }
+    }
+}
+
+@Composable
+fun ScoreBadge(score: Int, color: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.15f))
+            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            score.toString(),
+            color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+fun fmtPoints(v: Double): String =
+    if (v % 1.0 == 0.0) v.toInt().toString()
+    else String.format(Locale.US, "%.1f", v)
+
+/** Score component checklist: ✓ passed, ✗ failed, – veri yok. */
+@Composable
+fun ComponentChecklist(components: List<ScoreComponent>) {
+    Column {
+        components.forEach { component ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(vertical = 2.dp)
+            ) {
+                Text(
+                    when (component.passed) {
+                        true -> "✓"
+                        false -> "✗"
+                        null -> "–"
+                    },
+                    color = when (component.passed) {
+                        true -> Green
+                        false -> Red
+                        null -> Amber
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    modifier = Modifier.width(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(component.label, fontSize = 13.sp)
+                    val detail = when {
+                        component.passed == null && component.valueText.isNotBlank() ->
+                            component.valueText + " • veri yok"
+                        component.passed == null -> "veri yok"
+                        else -> component.valueText
+                    }
+                    if (detail.isNotBlank()) {
+                        Text(detail, color = Muted, fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    fmtPoints(component.points) + "/" + fmtPoints(component.maxPoints),
+                    color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/** Compact scanner row: symbol + main metric + one packed subline. */
+@Composable
+fun CompactCoinRow(
+    symbol: String,
+    metric: String,
+    metricColor: Color,
+    subline: String,
+    onClick: () -> Unit
+) {
+    CardBox(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                baseName(symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(metric, color = metricColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+        if (subline.isNotBlank()) {
+            Text(subline, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+// ---------- Yakala (scanner, kategori çipleri) ----------
 
 @Composable
 fun ScannerScreen(
@@ -117,6 +276,7 @@ fun ScannerScreen(
     nextRefreshSec: Int? = null,
     onCoin: (String) -> Unit
 ) {
+    var category by rememberSaveable { mutableIntStateOf(0) }
     if (scanner == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -127,374 +287,321 @@ fun ScannerScreen(
         }
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    val liqEvents = LiquidationFeed.recent(15)
+    val labels = listOf(
+        "Erken Yükseliş", "Short", "Dip Long", "İğne", "Fonlama", "Hacim",
+        "Sıkışma", "Likidasyon", "Balina", "Duvarlar", "L/S Oranı", "Yeni"
+    )
+    val counts = listOf(
+        scanner.early.size,
+        scanner.shorts.size,
+        scanner.dips.size,
+        scanner.wicks.size,
+        scanner.fundingExtremes.size,
+        scanner.volumeSpikes.size,
+        scanner.squeezes.size,
+        liqEvents.size,
+        minOf(20, scanner.whales.size),
+        scanner.depthWalls.size,
+        scanner.lsExtremes.size,
+        newListings.size + statusFlags.size
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         item {
             Text(
                 "${scanner.scannedCount} coin tarandı, ${scanner.detailedCount} coin detaylı • " +
                     "son güncelleme ${fmtDateTime(scanner.loadedAtMs)}" +
                     (nextRefreshSec?.let { " • sonraki yenileme ${it}sn" } ?: ""),
-                color = Muted, fontSize = 12.sp,
-                modifier = Modifier.padding(start = 16.dp, top = 10.dp)
+                color = Muted, fontSize = 12.sp
             )
         }
+        item { ChipRow(labels, category, { category = it }, counts) }
 
-        item {
-            val mood = scanner.mood
-            CardBox {
-                Text("Piyasa havası", fontWeight = FontWeight.Bold, color = Accent)
-                if (mood == null) {
-                    Text("veri yok", color = Muted, fontSize = 13.sp)
-                } else {
-                    StatLine(
-                        "BTC dominansı (CoinGecko)",
-                        mood.btcDominancePct?.let {
-                            String.format(Locale.US, "%%%.1f", it)
-                        } ?: "veri yok"
-                    )
-                    StatLine(
-                        "Korku/Açgözlülük (alternative.me)",
-                        if (mood.fearGreed != null) {
-                            mood.fearGreed.toString() + " • " + (mood.fearGreedLabel ?: "")
-                        } else "veri yok"
-                    )
-                    StatLine(
-                        "BTC 24s (Binance)",
-                        mood.btcChange24hPct?.let { fmtPct(it) } ?: "veri yok",
-                        if ((mood.btcChange24hPct ?: 0.0) >= 0) Green else Red
-                    )
+        when (category) {
+            0 -> {
+                item { NoteText("Gece başlayıp yavaş çıkanlar.") }
+                if (scanner.early.isEmpty()) {
+                    item { EmptyText("Şu an kriterlere uyan erken yükseliş yok.") }
+                }
+                items(scanner.early) { c ->
+                    CompactCoinRow(
+                        symbol = c.symbol,
+                        metric = fmtPct(c.change8hPct) + " / 8s",
+                        metricColor = Green,
+                        subline = "Fiyat " + fmtPrice(c.price) +
+                            " • yeşil saat %" + (c.greenRatio * 100).toInt() +
+                            " • hacim " + String.format(Locale.US, "%.2fx", c.volumeRatio) +
+                            " • başlangıç " + fmtDateTime(c.riseStartTime) +
+                            (if (c.nightStart) " (gece)" else "") +
+                            " • +%15 hedef " + fmtPrice(c.target15Price) +
+                            " • geçersizlik " + fmtPrice(c.invalidationPrice) +
+                            " • skor " + c.score + "/7"
+                    ) { onCoin(c.symbol) }
                 }
             }
-        }
-
-        item { SectionTitle("Fonlama aşırılıkları (tüm coinler)") }
-        if (scanner.fundingExtremes.isEmpty()) {
-            item { EmptyText("Funding verisi yok.") }
-        }
-        items(scanner.fundingExtremes) { f ->
-            CardBox(onClick = { onCoin(f.symbol) }) {
-                Row {
-                    Text(baseName(f.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        fmtPct(f.fundingPct),
-                        color = if (f.fundingPct >= 0) Red else Green,
-                        fontWeight = FontWeight.Bold
+            1 -> {
+                item { NoteText("Şişmiş pump adayları: 24s +%35 ve RSI 85 üstü.") }
+                if (scanner.shorts.isEmpty()) {
+                    item { EmptyText("Şu an 24s +%35 ve RSI 85 üstü coin yok.") }
+                }
+                items(scanner.shorts) { c ->
+                    CompactCoinRow(
+                        symbol = c.symbol,
+                        metric = "RSI " + String.format(Locale.US, "%.0f", c.rsi1h),
+                        metricColor = Red,
+                        subline = "24s " + fmtPct(c.change24hPct) +
+                            " • fiyat " + fmtPrice(c.price) +
+                            " • EMA25 mesafesi " + fmtPct(c.ema25DistancePct) +
+                            " • EMA7/25 " + fmtPrice(c.ema7) + "/" + fmtPrice(c.ema25) +
+                            " • funding " + (c.fundingPct?.let { fmtPct(it) } ?: "veri yok") +
+                            " • OI 24s " + (c.oiChange24hPct?.let { fmtPct(it) } ?: "veri yok") +
+                            " • tetik (1s EMA7 altı kapanış) " +
+                            (if (c.exhaustionTrigger) "VAR" else "yok, squeeze riski") +
+                            " • skor " + c.score + "/8"
+                    ) { onCoin(c.symbol) }
+                }
+            }
+            2 -> {
+                item { NoteText("Dump sonrası taban yapan çökmüş coinler.") }
+                if (scanner.dips.isEmpty()) {
+                    item { EmptyText("Taban yapan çökmüş coin yok.") }
+                }
+                items(scanner.dips) { c ->
+                    CompactCoinRow(
+                        symbol = c.symbol,
+                        metric = fmtPct(c.dropFromHighPct),
+                        metricColor = Red,
+                        subline = "Fiyat " + fmtPrice(c.price) +
+                            " • 14g aralık " + fmtPct(c.range14dPct) +
+                            " • dip süpürme (7g) " + (if (c.sweptLowRecently) "var" else "yok") +
+                            " • skor " + c.score + "/5"
+                    ) { onCoin(c.symbol) }
+                }
+            }
+            3 -> {
+                item {
+                    NoteText(
+                        "Uyarı: iğne gelmeden short açarsan iğne seni likide edebilir. " +
+                            "Kapanış yataya dönmeden işlem yok.",
+                        color = Amber
                     )
                 }
-                StatLine(
-                    "Yorum",
-                    when {
-                        f.fundingPct >= 0.05 -> "kalabalık long, squeeze/dump yakıtı"
-                        f.fundingPct > 0 -> "longlar ödüyor"
-                        f.fundingPct <= -0.05 -> "kalabalık short, short squeeze yakıtı"
-                        else -> "shortlar ödüyor"
-                    }
-                )
-                StatLine("24s değişim", fmtPct(f.change24hPct))
+                if (scanner.wicks.isEmpty()) {
+                    item { EmptyText("Yatay + uzun iğne deseni bulunamadı.") }
+                }
+                items(scanner.wicks) { c ->
+                    CompactCoinRow(
+                        symbol = c.symbol,
+                        metric = c.repeatCount.toString() + " iğne",
+                        metricColor = Accent,
+                        subline = "Yatay " + fmtPrice(c.rangePrice) +
+                            " • iğne tepesi " + fmtPrice(c.wickHigh) +
+                            " (" + fmtPct(c.wickPct) + ")" +
+                            " • son iğne " + fmtDateTime(c.lastWickTime) +
+                            " • 10\$ riskle pozisyon " +
+                            String.format(Locale.US, "%,.0f\$", c.positionFor10UsdRisk)
+                    ) { onCoin(c.symbol) }
+                }
             }
-        }
-
-        item { SectionTitle("Hacim patlaması radarı (1s hacim ≥3x)") }
-        item {
-            EmptyText(
-                "${scanner.scannedCount} coin ön tarandı, ${scanner.detailedCount} coin detaylı bakıldı."
-            )
-        }
-        if (scanner.volumeSpikes.isEmpty()) {
-            item { EmptyText("Şu an 3x üstü hacim patlaması yok.") }
-        }
-        items(scanner.volumeSpikes) { v ->
-            CardBox(onClick = { onCoin(v.symbol) }) {
-                Row {
-                    Text(baseName(v.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(Locale.US, "%.1fx", v.ratio),
-                        color = Accent, fontWeight = FontWeight.Bold
+            4 -> {
+                item {
+                    NoteText(
+                        "Tüm coinler. Pozitif fonlama: longlar ödüyor; aşırı pozitif " +
+                            "kalabalık long, squeeze/dump yakıtı. Negatifte tersi."
                     )
                 }
-                StatLine("Fiyat", fmtPrice(v.price))
-                StatLine(
-                    "Son 1s değişim", fmtPct(v.change1hPct),
-                    if (v.change1hPct >= 0) Green else Red
-                )
+                if (scanner.fundingExtremes.isEmpty()) {
+                    item { EmptyText("Funding verisi yok.") }
+                }
+                items(scanner.fundingExtremes) { f ->
+                    CompactCoinRow(
+                        symbol = f.symbol,
+                        metric = fmtPct(f.fundingPct),
+                        metricColor = if (f.fundingPct >= 0) Red else Green,
+                        subline = when {
+                            f.fundingPct >= 0.05 -> "kalabalık long, squeeze/dump yakıtı"
+                            f.fundingPct > 0 -> "longlar ödüyor"
+                            f.fundingPct <= -0.05 -> "kalabalık short, short squeeze yakıtı"
+                            else -> "shortlar ödüyor"
+                        } + " • 24s " + fmtPct(f.change24hPct)
+                    ) { onCoin(f.symbol) }
+                }
             }
-        }
-
-        item { SectionTitle("Volatilite sıkışması (4s Bollinger)") }
-        item {
-            EmptyText(
-                "${scanner.scannedCount} coin ön tarandı, sıkışma detaylı alt kümede bakıldı. " +
-                    "Düşük yüzdelik = dar bant, sert hareket öncesi olabilir."
-            )
-        }
-        if (scanner.squeezes.isEmpty()) {
-            item { EmptyText("Dar bantta sıkışan coin yok.") }
-        }
-        items(scanner.squeezes) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        "%" + String.format(Locale.US, "%.0f", c.bandwidthPercentile) +
+            5 -> {
+                item {
+                    NoteText(
+                        "1s hacim ≥3x. ${scanner.scannedCount} coin ön tarandı, " +
+                            "${scanner.detailedCount} coin detaylı bakıldı."
+                    )
+                }
+                if (scanner.volumeSpikes.isEmpty()) {
+                    item { EmptyText("Şu an 3x üstü hacim patlaması yok.") }
+                }
+                items(scanner.volumeSpikes) { v ->
+                    CompactCoinRow(
+                        symbol = v.symbol,
+                        metric = String.format(Locale.US, "%.1fx", v.ratio),
+                        metricColor = Accent,
+                        subline = "Fiyat " + fmtPrice(v.price) +
+                            " • son 1s " + fmtPct(v.change1hPct)
+                    ) { onCoin(v.symbol) }
+                }
+            }
+            6 -> {
+                item {
+                    NoteText(
+                        "4s Bollinger. ${scanner.scannedCount} coin ön tarandı, sıkışma " +
+                            "detaylı alt kümede bakıldı. Düşük yüzdelik = dar bant, " +
+                            "sert hareket öncesi olabilir."
+                    )
+                }
+                if (scanner.squeezes.isEmpty()) {
+                    item { EmptyText("Dar bantta sıkışan coin yok.") }
+                }
+                items(scanner.squeezes) { c ->
+                    CompactCoinRow(
+                        symbol = c.symbol,
+                        metric = "%" + String.format(Locale.US, "%.0f", c.bandwidthPercentile) +
                             " yüzdelik",
-                        color = Accent, fontWeight = FontWeight.Bold
-                    )
+                        metricColor = Accent,
+                        subline = "Fiyat " + fmtPrice(c.price) +
+                            " • trend (4s) " + c.trend +
+                            " • hacim " + String.format(Locale.US, "%.2fx", c.volumeRatio)
+                    ) { onCoin(c.symbol) }
                 }
-                StatLine("Fiyat", fmtPrice(c.price))
-                StatLine("Trend (4s)", c.trend)
-                StatLine(
-                    "Hacim oranı",
-                    String.format(Locale.US, "%.2fx", c.volumeRatio)
-                )
             }
-        }
-
-        item { SectionTitle("Emir defteri duvarları (±%5)") }
-        item {
-            EmptyText("Duvarlar sahte olabilir, emir her an iptal edilebilir.")
-        }
-        if (scanner.depthWalls.isEmpty()) {
-            item { EmptyText("Duvar verisi yok.") }
-        }
-        items(scanner.depthWalls) { w ->
-            CardBox(onClick = { onCoin(w.symbol) }) {
-                Text(baseName(w.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                StatLine(
-                    "Alış duvarı",
-                    if (w.bidWallPrice != null) {
-                        fmtPrice(w.bidWallPrice) + " (" +
-                            fmtPct(w.bidDistancePct ?: 0.0) + ", " +
-                            String.format(Locale.US, "%,.0f$", w.bidWallUsd) + ")"
-                    } else "yok",
-                    Green
-                )
-                StatLine(
-                    "Satış duvarı",
-                    if (w.askWallPrice != null) {
-                        fmtPrice(w.askWallPrice) + " (" +
-                            fmtPct(w.askDistancePct ?: 0.0) + ", " +
-                            String.format(Locale.US, "%,.0f$", w.askWallUsd) + ")"
-                    } else "yok",
-                    Red
-                )
-            }
-        }
-
-        item { SectionTitle("Long/Short oranı aşırılıkları") }
-        if (scanner.lsExtremes.isEmpty()) {
-            item { EmptyText("Long/short verisi yok.") }
-        }
-        items(scanner.lsExtremes) { e ->
-            CardBox(onClick = { onCoin(e.symbol) }) {
-                Row {
-                    Text(baseName(e.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(Locale.US, "%.2f", e.ratio),
-                        color = if (e.ratio >= 1) Red else Green,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                StatLine(
-                    "Yorum",
-                    when {
-                        e.ratio >= 2.0 -> "hesapların çoğu long, kalabalık long"
-                        e.ratio > 1.0 -> "long ağırlıklı"
-                        e.ratio <= 0.5 -> "hesapların çoğu short, kalabalık short"
-                        else -> "short ağırlıklı"
+            7 -> {
+                item {
+                    Column {
+                        NoteText(
+                            "Binance/Bybit/OKX herkese açık akışı • ${LiquidationFeed.status}"
+                        )
+                        val tops = LiquidationFeed.topSymbols()
+                        if (tops.isNotEmpty()) {
+                            Text(
+                                "Son 1s en çok likide: " + tops.joinToString("  ") {
+                                    baseName(it.first) + " " +
+                                        String.format(Locale.US, "%,.0f\$", it.second)
+                                },
+                                color = Accent, fontSize = 12.sp
+                            )
+                        }
                     }
-                )
-                StatLine("24s değişim", fmtPct(e.change24hPct))
-            }
-        }
-
-        if (newListings.isNotEmpty() || statusFlags.isNotEmpty()) {
-            item { SectionTitle("Yeni listelenenler / durum değişimi") }
-            item {
-                EmptyText(
-                    "exchangeInfo karşılaştırmasından tespit edildi, resmi duyuru değil."
-                )
-            }
-            items(newListings) { listing ->
-                CardBox(onClick = { onCoin(listing.symbol) }) {
-                    Row {
-                        Text(baseName(listing.symbol), fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp, modifier = Modifier.weight(1f))
-                        Text("YENİ", color = Green, fontWeight = FontWeight.Bold)
-                    }
-                    StatLine("İlk görülme", fmtDateTime(listing.firstSeenMs))
+                }
+                if (liqEvents.isEmpty()) {
+                    item { EmptyText("Henüz likidasyon baskısı gelmedi veya akış bağlanamadı.") }
+                }
+                items(liqEvents) { e ->
+                    CompactCoinRow(
+                        symbol = e.symbol,
+                        metric = String.format(Locale.US, "%,.0f\$", e.quoteValue),
+                        metricColor = if (e.longLiquidated) Red else Green,
+                        subline = (if (e.longLiquidated) "LONG likide" else "SHORT likide") +
+                            " • " + e.exchange + " • " + fmtPrice(e.price) +
+                            " • " + fmtDateTime(e.timeMs)
+                    ) { onCoin(e.symbol) }
                 }
             }
-            items(statusFlags) { flag ->
-                CardBox { Text(flag, color = Red, fontSize = 13.sp) }
+            8 -> {
+                item { NoteText("Son 1s büyük işlemler.") }
+                if (scanner.whales.isEmpty()) {
+                    item { EmptyText("Eşik üstü büyük işlem yok veya veri yok.") }
+                }
+                items(scanner.whales.take(20)) { w ->
+                    CompactCoinRow(
+                        symbol = w.symbol,
+                        metric = (if (w.buy) "ALIM " else "SATIM ") +
+                            String.format(Locale.US, "%,.0f\$", w.quoteValue),
+                        metricColor = if (w.buy) Green else Red,
+                        subline = fmtPrice(w.price) + " • " + fmtDateTime(w.timeMs)
+                    ) { onCoin(w.symbol) }
+                }
             }
-        }
-
-        item { SectionTitle("Likidasyonlar (gerçek akış)") }
-        item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text(
-                    "Binance/Bybit/OKX herkese açık akışı • ${LiquidationFeed.status}",
-                    color = Muted, fontSize = 12.sp
-                )
-                val tops = LiquidationFeed.topSymbols()
-                if (tops.isNotEmpty()) {
-                    Text(
-                        "Son 1s en çok likide: " + tops.joinToString("  ") {
-                            baseName(it.first) + " " +
-                                String.format(Locale.US, "%,.0f$", it.second)
-                        },
-                        color = Accent, fontSize = 12.sp
+            9 -> {
+                item {
+                    NoteText(
+                        "Emir defteri duvarları (±%5). Duvarlar sahte olabilir, " +
+                            "emir her an iptal edilebilir.",
+                        color = Amber
                     )
                 }
+                if (scanner.depthWalls.isEmpty()) {
+                    item { EmptyText("Duvar verisi yok.") }
+                }
+                items(scanner.depthWalls) { w ->
+                    val bidStronger = w.bidWallUsd >= w.askWallUsd
+                    CompactCoinRow(
+                        symbol = w.symbol,
+                        metric = (if (bidStronger) "alış " else "satış ") +
+                            String.format(
+                                Locale.US, "%,.0f\$",
+                                if (bidStronger) w.bidWallUsd else w.askWallUsd
+                            ),
+                        metricColor = if (bidStronger) Green else Red,
+                        subline = "Alış duvarı " + if (w.bidWallPrice != null) {
+                            fmtPrice(w.bidWallPrice) + " (" +
+                                fmtPct(w.bidDistancePct ?: 0.0) + ", " +
+                                String.format(Locale.US, "%,.0f\$", w.bidWallUsd) + ")"
+                        } else "yok" +
+                            " • satış duvarı " + if (w.askWallPrice != null) {
+                            fmtPrice(w.askWallPrice) + " (" +
+                                fmtPct(w.askDistancePct ?: 0.0) + ", " +
+                                String.format(Locale.US, "%,.0f\$", w.askWallUsd) + ")"
+                        } else "yok"
+                    ) { onCoin(w.symbol) }
+                }
             }
-        }
-        val liqEvents = LiquidationFeed.recent(15)
-        if (liqEvents.isEmpty()) {
-            item { EmptyText("Henüz likidasyon baskısı gelmedi veya akış bağlanamadı.") }
-        }
-        items(liqEvents) { e ->
-            CardBox(onClick = { onCoin(e.symbol) }) {
-                Row {
-                    Text(baseName(e.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(Locale.US, "%,.0f$", e.quoteValue),
-                        color = if (e.longLiquidated) Red else Green,
-                        fontWeight = FontWeight.Bold
+            10 -> {
+                item { NoteText("Hesap bazlı long/short oranı aşırılıkları.") }
+                if (scanner.lsExtremes.isEmpty()) {
+                    item { EmptyText("Long/short verisi yok.") }
+                }
+                items(scanner.lsExtremes) { e ->
+                    CompactCoinRow(
+                        symbol = e.symbol,
+                        metric = String.format(Locale.US, "%.2f", e.ratio),
+                        metricColor = if (e.ratio >= 1) Red else Green,
+                        subline = when {
+                            e.ratio >= 2.0 -> "hesapların çoğu long, kalabalık long"
+                            e.ratio > 1.0 -> "long ağırlıklı"
+                            e.ratio <= 0.5 -> "hesapların çoğu short, kalabalık short"
+                            else -> "short ağırlıklı"
+                        } + " • 24s " + fmtPct(e.change24hPct)
+                    ) { onCoin(e.symbol) }
+                }
+            }
+            else -> {
+                item {
+                    NoteText(
+                        "exchangeInfo karşılaştırmasından tespit edildi, resmi duyuru değil."
                     )
                 }
-                StatLine(
-                    if (e.longLiquidated) "LONG likide" else "SHORT likide",
-                    e.exchange + " • " + fmtPrice(e.price) + " • " + fmtDateTime(e.timeMs)
-                )
-            }
-        }
-
-        item { SectionTitle("Balina hareketleri (son 1s büyük işlemler)") }
-        if (scanner.whales.isEmpty()) {
-            item { EmptyText("Eşik üstü büyük işlem yok veya veri yok.") }
-        }
-        items(scanner.whales.take(20)) { w ->
-            CardBox(onClick = { onCoin(w.symbol) }) {
-                Row {
-                    Text(baseName(w.symbol), fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(
-                        (if (w.buy) "ALIM " else "SATIM ") +
-                            String.format(Locale.US, "%,.0f$", w.quoteValue),
-                        color = if (w.buy) Green else Red,
-                        fontWeight = FontWeight.Bold
-                    )
+                if (newListings.isEmpty() && statusFlags.isEmpty()) {
+                    item { EmptyText("Yeni listelenen veya durum değişimi yok.") }
                 }
-                StatLine("Fiyat / saat", fmtPrice(w.price) + " • " + fmtDateTime(w.timeMs))
-            }
-        }
-
-        item { SectionTitle("Erken yükseliş (gece başlayıp yavaş çıkanlar)") }
-        if (scanner.early.isEmpty()) {
-            item { EmptyText("Şu an kriterlere uyan erken yükseliş yok.") }
-        }
-        items(scanner.early) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(fmtPct(c.change8hPct) + " / 8s", color = Green, fontWeight = FontWeight.Bold)
+                items(newListings) { listing ->
+                    CompactCoinRow(
+                        symbol = listing.symbol,
+                        metric = "YENİ",
+                        metricColor = Green,
+                        subline = "İlk görülme " + fmtDateTime(listing.firstSeenMs)
+                    ) { onCoin(listing.symbol) }
                 }
-                StatLine("Fiyat", fmtPrice(c.price))
-                StatLine("Yeşil saat oranı", "%" + (c.greenRatio * 100).toInt())
-                StatLine("Hacim oranı", String.format(Locale.US, "%.2fx", c.volumeRatio))
-                StatLine(
-                    "Yükseliş başlangıcı",
-                    fmtDateTime(c.riseStartTime) + if (c.nightStart) " (gece)" else ""
-                )
-                StatLine("+%15 hedef", fmtPrice(c.target15Price), Green)
-                StatLine("Geçersizlik (orta nokta)", fmtPrice(c.invalidationPrice), Red)
-                StatLine("Skor", c.score.toString() + " / 7")
-            }
-        }
-
-        item { SectionTitle("SHORT adayları (şişmiş pump)") }
-        if (scanner.shorts.isEmpty()) {
-            item { EmptyText("Şu an 24s +%35 ve RSI 85 üstü coin yok.") }
-        }
-        items(scanner.shorts) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(fmtPct(c.change24hPct) + " / 24s", color = Green, fontWeight = FontWeight.Bold)
+                items(statusFlags) { flag ->
+                    CardBox { Text(flag, color = Red, fontSize = 13.sp) }
                 }
-                StatLine("Fiyat", fmtPrice(c.price))
-                StatLine("RSI (1s)", String.format(Locale.US, "%.1f", c.rsi1h), Red)
-                StatLine("EMA25 mesafesi", fmtPct(c.ema25DistancePct))
-                StatLine("EMA7 / EMA25", fmtPrice(c.ema7) + " / " + fmtPrice(c.ema25))
-                StatLine(
-                    "Funding",
-                    c.fundingPct?.let { fmtPct(it) } ?: "veri yok",
-                    if ((c.fundingPct ?: 0.0) > 0.03) Red else Color.White
-                )
-                StatLine("OI değişimi 24s", c.oiChange24hPct?.let { fmtPct(it) } ?: "veri yok")
-                StatLine(
-                    "Tetik (1s EMA7 altı kapanış)",
-                    if (c.exhaustionTrigger) "VAR" else "yok, squeeze riski",
-                    if (c.exhaustionTrigger) Green else Red
-                )
-                StatLine("Skor", c.score.toString() + " / 8")
             }
         }
-
-        item { SectionTitle("DİP LONG izleme (dump sonrası taban)") }
-        if (scanner.dips.isEmpty()) {
-            item { EmptyText("Taban yapan çökmüş coin yok.") }
-        }
-        items(scanner.dips) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(fmtPct(c.dropFromHighPct), color = Red, fontWeight = FontWeight.Bold)
-                }
-                StatLine("Fiyat", fmtPrice(c.price))
-                StatLine("14 gün aralık genişliği", fmtPct(c.range14dPct))
-                StatLine("Dip süpürme (son 7g)", if (c.sweptLowRecently) "var" else "yok")
-                StatLine("Skor", c.score.toString() + " / 5")
-            }
-        }
-
-        item { SectionTitle("İğne avı (15dk tepe süpürme)") }
-        if (scanner.wicks.isEmpty()) {
-            item { EmptyText("Yatay + uzun iğne deseni bulunamadı.") }
-        }
-        items(scanner.wicks) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(c.repeatCount.toString() + " iğne", color = Accent,
-                        fontWeight = FontWeight.Bold)
-                }
-                StatLine("Yatay fiyat", fmtPrice(c.rangePrice))
-                StatLine("İğne tepesi", fmtPrice(c.wickHigh) + " (" + fmtPct(c.wickPct) + ")", Red)
-                StatLine("Son iğne", fmtDateTime(c.lastWickTime))
-                StatLine(
-                    "10\$ riskle pozisyon",
-                    String.format(Locale.US, "%,.0f\$", c.positionFor10UsdRisk)
-                )
-                Text(
-                    "Uyarı: iğne gelmeden short açarsan iğne seni likide edebilir. Kapanış yataya dönmeden işlem yok.",
-                    color = Red, fontSize = 12.sp
-                )
-            }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
-// ---------- Takip ----------
+// ---------- Takip (2 sütun ızgara) ----------
 
 @Composable
 fun WatchlistScreen(
@@ -508,10 +615,16 @@ fun WatchlistScreen(
     }
     var newSymbol by remember { mutableStateOf("") }
     var addError by remember { mutableStateOf<String?>(null) }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { SectionTitle("Takip listem") }
-        item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                SectionTitle("Takip listem")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = newSymbol,
@@ -547,32 +660,69 @@ fun WatchlistScreen(
                     ) { Text("Ekle") }
                 }
                 addError?.let { Text(it, color = Red, fontSize = 12.sp) }
+                if (universe.missingWatchlist.isNotEmpty()) {
+                    EmptyText(
+                        "Binance Futures'ta bulunamadı: " +
+                            universe.missingWatchlist.joinToString(", ")
+                    )
+                }
             }
         }
-        if (universe.missingWatchlist.isNotEmpty()) {
-            item {
-                EmptyText(
-                    "Binance Futures'ta bulunamadı: " +
-                        universe.missingWatchlist.joinToString(", ")
+        if (watchStats.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyText("Takip listesi boş. Yukarıdan coin ekle.")
+            }
+        }
+        gridItems(watchStats) { coin ->
+            val change = coin.ticker?.change24hPct ?: 0.0
+            CardBox(onClick = { onCoin(coin) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        baseName(coin.symbol), fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp, modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        fmtPct(change),
+                        color = if (change >= 0) Green else Red,
+                        fontWeight = FontWeight.Bold, fontSize = 13.sp
+                    )
+                }
+                Text(
+                    fmtPrice(
+                        coin.ticker?.lastPrice
+                            ?: coin.daily.lastOrNull()?.close ?: 0.0
+                    ) + " / 24s",
+                    color = Muted, fontSize = 12.sp
+                )
+                StatLine("Pump", coin.pumps.size.toString())
+                StatLine("Ort. pump", fmtPct(coin.avgGainPct), Green)
+                StatLine(
+                    "Döngü",
+                    coin.cycleDays?.let {
+                        String.format(Locale.US, "%.1f gün", it)
+                    } ?: "yetersiz"
+                )
+                if (coin.historyDays < 340) {
+                    StatLine("Geçmiş", coin.historyDays.toString() + " gün", Amber)
+                }
+                Text(
+                    "Takipten çıkar",
+                    color = Red, fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            onSettingsChange(
+                                settings.copy(
+                                    watchlistNames =
+                                        settings.watchlistNames - baseName(coin.symbol)
+                                )
+                            )
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                 )
             }
         }
-        items(watchStats) { coin ->
-            Column {
-                CoinSummaryCard(coin) { onCoin(coin) }
-                TextButton(
-                    onClick = {
-                        onSettingsChange(
-                            settings.copy(
-                                watchlistNames = settings.watchlistNames - baseName(coin.symbol)
-                            )
-                        )
-                    },
-                    modifier = Modifier.padding(start = 12.dp)
-                ) { Text(baseName(coin.symbol) + " takipten çıkar", color = Red, fontSize = 12.sp) }
-            }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
+        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -604,35 +754,66 @@ fun CoinSummaryCard(coin: CoinStats, onClick: () -> Unit) {
     }
 }
 
+// ---------- Katalog: Çökmüş | Döngü ----------
+
+@Composable
+fun CatalogScreen(
+    universe: Repository.Universe,
+    pumpThresholdPct: Double,
+    onCoin: (CoinStats) -> Unit
+) {
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            ChipRow(
+                labels = listOf("Çökmüş", "Döngü"),
+                selectedIndex = section,
+                onSelect = { section = it },
+                counts = listOf(universe.crashed.size, universe.stats.size)
+            )
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            if (section == 0) {
+                CrashedScreen(universe) { symbol ->
+                    universe.stats.firstOrNull { it.symbol == symbol }
+                        ?.let { onCoin(it) }
+                }
+            } else {
+                CycleScreen(universe, pumpThresholdPct, onCoin)
+            }
+        }
+    }
+}
+
 // ---------- Çökmüş ----------
 
 @Composable
 fun CrashedScreen(universe: Repository.Universe, onCoin: (String) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         item { SectionTitle("Çökmüş coinler (zirveden %80+ düşüş)") }
         if (universe.crashed.isEmpty()) {
             item { EmptyText("Bu kriterde coin yok.") }
         }
         items(universe.crashed) { c ->
-            CardBox(onClick = { onCoin(c.symbol) }) {
-                Row {
-                    Text(baseName(c.symbol), fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(fmtPct(c.dropPct), color = Red, fontWeight = FontWeight.Bold)
-                }
-                StatLine("Zirve", fmtPrice(c.highPrice) + " • " + fmtDate(c.highTime))
-                StatLine("Şimdiki fiyat", fmtPrice(c.currentPrice))
-                StatLine(
-                    "Önceki çıkış",
-                    String.format(Locale.US, "%.1fx", c.runUpMultiple), Green
-                )
-                StatLine("Zirveden beri", c.daysSincePeak.toString() + " gün")
-                if (c.historyDays < 340) {
-                    StatLine("Geçmiş", c.historyDays.toString() + " gün (yeni)", Accent)
-                }
-            }
+            CompactCoinRow(
+                symbol = c.symbol,
+                metric = fmtPct(c.dropPct),
+                metricColor = Red,
+                subline = "Zirve " + fmtPrice(c.highPrice) + " • " + fmtDate(c.highTime) +
+                    " • şimdi " + fmtPrice(c.currentPrice) +
+                    " • önceki çıkış " +
+                    String.format(Locale.US, "%.1fx", c.runUpMultiple) +
+                    " • zirveden beri " + c.daysSincePeak + " gün" +
+                    if (c.historyDays < 340) {
+                        " • geçmiş " + c.historyDays + " gün (yeni)"
+                    } else ""
+            ) { onCoin(c.symbol) }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -640,39 +821,35 @@ fun CrashedScreen(universe: Repository.Universe, onCoin: (String) -> Unit) {
 
 @Composable
 fun CycleScreen(universe: Repository.Universe, pumpThresholdPct: Double, onCoin: (CoinStats) -> Unit) {
-    var sortMode by remember { mutableStateOf(0) }
+    var sortMode by rememberSaveable { mutableIntStateOf(0) }
     val sorted = when (sortMode) {
         0 -> universe.stats.sortedByDescending { it.pumps.size }
         1 -> universe.stats.filter { it.cycleDays != null }.sortedBy { it.cycleDays }
         else -> universe.stats.filter { it.avgDumpDays != null }.sortedBy { it.avgDumpDays }
     }
     val sortLabels = listOf("En çok pump", "En kısa döngü", "En hızlı dump")
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         item { SectionTitle("Isı haritası (tüm coinler, 24s %)") }
         item { HeatMap(universe.stats, onCoin) }
-        item { SectionTitle("Pump/dump döngüsü (tüm coinler, %" + pumpThresholdPct.toInt() + "+ pump)") }
         item {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                sortLabels.forEachIndexed { index, label ->
-                    Button(
-                        onClick = { sortMode = index },
-                        enabled = sortMode != index
-                    ) { Text(label, fontSize = 12.sp) }
-                }
-            }
+            SectionTitle(
+                "Pump/dump döngüsü (tüm coinler, %" + pumpThresholdPct.toInt() + "+ pump)"
+            )
         }
+        item { ChipRow(sortLabels, sortMode, { sortMode = it }) }
         items(sorted) { coin -> CoinSummaryCard(coin) { onCoin(coin) } }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
 // ---------- Coin detail + pro panel ----------
 
 @Composable
-fun CoinDetailScreen(coin: CoinStats, onClose: () -> Unit) {
+fun CoinDetailScreen(coin: CoinStats, pick: TopPick? = null, onClose: () -> Unit) {
     var pro by remember(coin.symbol) { mutableStateOf<ProPanel?>(null) }
     var proError by remember(coin.symbol) { mutableStateOf<String?>(null) }
     var daily by remember(coin.symbol) { mutableStateOf(coin.daily) }
@@ -692,7 +869,7 @@ fun CoinDetailScreen(coin: CoinStats, onClose: () -> Unit) {
             .fillMaxSize()
             .background(Bg)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(baseName(coin.symbol), fontSize = 24.sp, fontWeight = FontWeight.Bold,
@@ -704,6 +881,57 @@ fun CoinDetailScreen(coin: CoinStats, onClose: () -> Unit) {
             fmtPrice(coin.ticker?.lastPrice ?: 0.0) + "  " + fmtPct(ch) + " / 24s",
             color = if (ch >= 0) Green else Red, fontSize = 16.sp
         )
+        pick?.let { p ->
+            val isLong = p.direction == PickDirection.DIP_LONG
+            val pickColor = if (isLong) Green else Red
+            Spacer(Modifier.height(12.dp))
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ScoreBadge(p.score, pickColor)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (isLong) "Dip Long adayı" else "Tepe Short adayı",
+                            color = pickColor, fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            "güven skoru, garanti değil",
+                            color = Muted, fontSize = 12.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { (p.score / 100f).coerceIn(0f, 1f) },
+                    color = pickColor,
+                    trackColor = BorderColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                )
+                Spacer(Modifier.height(6.dp))
+                StatLine(
+                    "Giriş aralığı",
+                    fmtPrice(p.entryLow) + "–" + fmtPrice(p.entryHigh)
+                )
+                StatLine("Stop", fmtPrice(p.stopPrice), Red)
+                StatLine("Hedef", fmtPrice(p.targetPrice), Green)
+                StatLine(
+                    "10\$ riskle pozisyon",
+                    String.format(Locale.US, "%,.0f\$", p.positionFor10UsdRisk)
+                )
+                if (p.triggerText.isNotBlank()) {
+                    Text(
+                        "Tetik: " + p.triggerText,
+                        color = Amber, fontSize = 12.sp
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                ComponentChecklist(p.components)
+            }
+        }
         Spacer(Modifier.height(12.dp))
         CandleChart(daily, coin.pumps)
         Spacer(Modifier.height(16.dp))
@@ -859,7 +1087,8 @@ fun CandleChart(daily: List<Candle>, pumps: List<PumpEvent>) {
         modifier = Modifier
             .fillMaxWidth()
             .height(200.dp)
-            .background(CardBg, RoundedCornerShape(10.dp))
+            .background(CardBg, RoundedCornerShape(16.dp))
+            .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
             .padding(8.dp)
     ) {
         val w = size.width
@@ -928,12 +1157,14 @@ fun HeatMap(stats: List<CoinStats>, onCoin: (CoinStats) -> Unit) {
     val cols = 16
     val rows = (sorted.size + cols - 1) / cols
     var tapped by remember { mutableStateOf<CoinStats?>(null) }
-    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+    Column {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height((rows * 18).dp)
-                .background(CardBg, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(CardBg)
+                .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
                 .pointerInput(sorted) {
                     detectTapGestures { offset ->
                         val col = (offset.x / (size.width / cols)).toInt()
@@ -975,7 +1206,7 @@ fun HeatMap(stats: List<CoinStats>, onCoin: (CoinStats) -> Unit) {
     }
 }
 
-// ---------- Diğer: ayarlar, alarmlar, günlük, hesaplayıcı, geri test ----------
+// ---------- Diğer: Alarmlar | Hesaplayıcı | Günlük | Ayarlar | Geri Test ----------
 
 @Composable
 fun OtherScreen(
@@ -989,196 +1220,254 @@ fun OtherScreen(
     var trades by remember { mutableStateOf(UserData.loadTrades(context)) }
     var backtest by remember { mutableStateOf<List<BacktestResult>?>(null) }
     var backtesting by remember { mutableStateOf(false) }
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    val labels = listOf("Alarmlar", "Hesaplayıcı", "Günlük", "Ayarlar", "Geri Test")
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { SectionTitle("Ayarlar") }
-        item {
-            CardBox {
-                Text("Pump eşiği", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(30.0, 50.0, 100.0).forEach { value ->
-                        Button(
-                            onClick = {
-                                onSettingsChange(settings.copy(pumpThresholdPct = value))
-                            },
-                            enabled = settings.pumpThresholdPct != value
-                        ) { Text("%" + value.toInt()) }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Erken yükseliş alt sınırı (8s)", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5.0, 8.0, 12.0).forEach { value ->
-                        Button(
-                            onClick = {
-                                onSettingsChange(settings.copy(earlyMinChange8hPct = value))
-                            },
-                            enabled = settings.earlyMinChange8hPct != value
-                        ) { Text("%" + value.toInt()) }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Arka plan uyarıları", fontWeight = FontWeight.Bold)
-                        Text(
-                            "30 dakikada bir tarar; erken yükseliş, SHORT tetiği ve " +
-                                "iğne tekrarında bildirim gönderir.",
-                            color = Muted, fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = settings.alertsEnabled,
-                        onCheckedChange = { enabled ->
-                            onSettingsChange(settings.copy(alertsEnabled = enabled))
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            ChipRow(labels, section, { section = it })
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (section) {
+                    0 -> {
+                        item { SectionTitle("Fiyat alarmları") }
+                        item {
+                            AlarmEditor(
+                                universe = universe,
+                                onAdd = { alarm ->
+                                    alarms = alarms + alarm
+                                    UserData.saveAlarms(context, alarms)
+                                }
+                            )
                         }
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Kırılım alarmı (takip listesi)", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Destek/direnç kapanışla kırılırsa bildirim gönderir.",
-                            color = Muted, fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = settings.breakoutAlertsEnabled,
-                        onCheckedChange = { enabled ->
-                            onSettingsChange(settings.copy(breakoutAlertsEnabled = enabled))
+                        if (alarms.isEmpty()) {
+                            item { EmptyText("Alarm yok. Coin, hedef fiyat ve yön seçip ekle.") }
                         }
-                    )
-                }
-                if ((settings.alertsEnabled || settings.breakoutAlertsEnabled) &&
-                    !Alerts.hasPermission(context)
-                ) {
-                    Text(
-                        "Bildirim izni kapalı; telefon ayarlarından uygulama bildirimlerini aç.",
-                        color = Red, fontSize = 12.sp
-                    )
-                }
-            }
-        }
-
-        item { SectionTitle("Fiyat alarmları") }
-        item {
-            AlarmEditor(
-                universe = universe,
-                onAdd = { alarm ->
-                    alarms = alarms + alarm
-                    UserData.saveAlarms(context, alarms)
-                }
-            )
-        }
-        if (alarms.isEmpty()) {
-            item { EmptyText("Alarm yok. Coin, hedef fiyat ve yön seçip ekle.") }
-        }
-        items(alarms) { alarm ->
-            CardBox {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            baseName(alarm.symbol) + " " +
-                                (if (alarm.above) "≥ " else "≤ ") +
-                                fmtPrice(alarm.targetPrice),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (alarm.active) "aktif" else "tetiklendi / kapalı",
-                            color = if (alarm.active) Green else Muted, fontSize = 12.sp
-                        )
-                    }
-                    TextButton(onClick = {
-                        alarms = alarms.filter { it.id != alarm.id }
-                        UserData.saveAlarms(context, alarms)
-                    }) { Text("Sil", color = Red) }
-                }
-            }
-        }
-
-        item { SectionTitle("Pozisyon hesaplayıcı") }
-        item { PositionCalculator() }
-
-        item { SectionTitle("İşlem günlüğü") }
-        item {
-            TradeEditor(onAdd = { trade ->
-                trades = listOf(trade) + trades
-                UserData.saveTrades(context, trades)
-            })
-        }
-        item { JournalSummary(trades) }
-        items(trades) { trade ->
-            CardBox {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            baseName(trade.symbol) + " " +
-                                (if (trade.isLong) "LONG" else "SHORT") +
-                                " • " + fmtDate(trade.dateMs),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            fmtPrice(trade.entryPrice) + " → " + fmtPrice(trade.exitPrice) +
-                                " • pozisyon " +
-                                String.format(Locale.US, "%,.0f$", trade.positionUsd) +
-                                " • komisyon " +
-                                String.format(Locale.US, "%.2f$", trade.commissionUsd),
-                            color = Muted, fontSize = 12.sp
-                        )
-                    }
-                    Text(
-                        String.format(Locale.US, "%+.2f$", trade.netPnlUsd),
-                        color = if (trade.netPnlUsd >= 0) Green else Red,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TextButton(onClick = {
-                        trades = trades.filter { it.id != trade.id }
-                        UserData.saveTrades(context, trades)
-                    }) { Text("Sil", color = Red) }
-                }
-            }
-        }
-
-        item { SectionTitle("Geri test (günlük veriyle yaklaşık)") }
-        item {
-            CardBox {
-                Text(
-                    "Setup'ların geçmişte ne sıklıkla hedefe gittiğini tüm coinlerin " +
-                        "günlük geçmişinden hesaplar. Saatlik setup'lar günlük mumla " +
-                        "yaklaşık temsil edilir; garanti değildir.",
-                    color = Muted, fontSize = 12.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        val stats = universe?.stats.orEmpty()
-                        if (stats.isNotEmpty() && !backtesting) {
-                            backtesting = true
-                            scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                val result = Analysis.backtestAll(stats)
-                                launch(kotlinx.coroutines.Dispatchers.Main) {
-                                    backtest = result
-                                    backtesting = false
+                        items(alarms) { alarm ->
+                            CardBox {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            baseName(alarm.symbol) + " " +
+                                                (if (alarm.above) "≥ " else "≤ ") +
+                                                fmtPrice(alarm.targetPrice),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (alarm.active) "aktif" else "tetiklendi / kapalı",
+                                            color = if (alarm.active) Green else Muted,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    TextButton(onClick = {
+                                        alarms = alarms.filter { it.id != alarm.id }
+                                        UserData.saveAlarms(context, alarms)
+                                    }) { Text("Sil", color = Red) }
                                 }
                             }
                         }
-                    },
-                    enabled = universe != null && !backtesting
-                ) {
-                    Text(if (backtesting) "Hesaplanıyor…" else "Geri testi çalıştır")
+                    }
+                    1 -> {
+                        item { SectionTitle("Pozisyon hesaplayıcı") }
+                        item { PositionCalculator() }
+                    }
+                    2 -> {
+                        item { SectionTitle("İşlem günlüğü") }
+                        item {
+                            TradeEditor(onAdd = { trade ->
+                                trades = listOf(trade) + trades
+                                UserData.saveTrades(context, trades)
+                            })
+                        }
+                        item { JournalSummary(trades) }
+                        items(trades) { trade ->
+                            CardBox {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            baseName(trade.symbol) + " " +
+                                                (if (trade.isLong) "LONG" else "SHORT") +
+                                                " • " + fmtDate(trade.dateMs),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            fmtPrice(trade.entryPrice) + " → " +
+                                                fmtPrice(trade.exitPrice) +
+                                                " • pozisyon " +
+                                                String.format(
+                                                    Locale.US, "%,.0f\$", trade.positionUsd
+                                                ) +
+                                                " • komisyon " +
+                                                String.format(
+                                                    Locale.US, "%.2f\$", trade.commissionUsd
+                                                ),
+                                            color = Muted, fontSize = 12.sp
+                                        )
+                                    }
+                                    Text(
+                                        String.format(Locale.US, "%+.2f\$", trade.netPnlUsd),
+                                        color = if (trade.netPnlUsd >= 0) Green else Red,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    TextButton(onClick = {
+                                        trades = trades.filter { it.id != trade.id }
+                                        UserData.saveTrades(context, trades)
+                                    }) { Text("Sil", color = Red) }
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        item { SectionTitle("Ayarlar") }
+                        item {
+                            CardBox {
+                                Text("Pump eşiği", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(30.0, 50.0, 100.0).forEach { value ->
+                                        AppChip(
+                                            label = "%" + value.toInt(),
+                                            selected = settings.pumpThresholdPct == value
+                                        ) {
+                                            onSettingsChange(
+                                                settings.copy(pumpThresholdPct = value)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    "Erken yükseliş alt sınırı (8s)",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(5.0, 8.0, 12.0).forEach { value ->
+                                        AppChip(
+                                            label = "%" + value.toInt(),
+                                            selected = settings.earlyMinChange8hPct == value
+                                        ) {
+                                            onSettingsChange(
+                                                settings.copy(earlyMinChange8hPct = value)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Arka plan uyarıları",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "30 dakikada bir tarar; erken yükseliş, SHORT " +
+                                                "tetiği ve iğne tekrarında bildirim gönderir.",
+                                            color = Muted, fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.alertsEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onSettingsChange(
+                                                settings.copy(alertsEnabled = enabled)
+                                            )
+                                        }
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Kırılım alarmı (takip listesi)",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Destek/direnç kapanışla kırılırsa bildirim gönderir.",
+                                            color = Muted, fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.breakoutAlertsEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onSettingsChange(
+                                                settings.copy(
+                                                    breakoutAlertsEnabled = enabled
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+                                if ((settings.alertsEnabled ||
+                                        settings.breakoutAlertsEnabled) &&
+                                    !Alerts.hasPermission(context)
+                                ) {
+                                    Text(
+                                        "Bildirim izni kapalı; telefon ayarlarından " +
+                                            "uygulama bildirimlerini aç.",
+                                        color = Red, fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        item { SectionTitle("Geri test (günlük veriyle yaklaşık)") }
+                        item {
+                            CardBox {
+                                Text(
+                                    "Setup'ların geçmişte ne sıklıkla hedefe gittiğini tüm " +
+                                        "coinlerin günlük geçmişinden hesaplar. Saatlik " +
+                                        "setup'lar günlük mumla yaklaşık temsil edilir; " +
+                                        "garanti değildir.",
+                                    color = Muted, fontSize = 12.sp
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        val stats = universe?.stats.orEmpty()
+                                        if (stats.isNotEmpty() && !backtesting) {
+                                            backtesting = true
+                                            scope.launch(
+                                                kotlinx.coroutines.Dispatchers.Default
+                                            ) {
+                                                val result = Analysis.backtestAll(stats)
+                                                launch(kotlinx.coroutines.Dispatchers.Main) {
+                                                    backtest = result
+                                                    backtesting = false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    enabled = universe != null && !backtesting
+                                ) {
+                                    Text(
+                                        if (backtesting) "Hesaplanıyor…"
+                                        else "Geri testi çalıştır"
+                                    )
+                                }
+                                backtest?.forEach { result ->
+                                    StatLine(
+                                        result.setup,
+                                        "%" + String.format(
+                                            Locale.US, "%.1f", result.hitRatePct
+                                        ) +
+                                            " (" + result.hits + "/" + result.samples + ")" +
+                                            if (result.samples < 30) " • düşük güven" else "",
+                                        if (result.samples < 30) Accent else Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                backtest?.forEach { result ->
-                    StatLine(
-                        result.setup,
-                        "%" + String.format(Locale.US, "%.1f", result.hitRatePct) +
-                            " (" + result.hits + "/" + result.samples + ")" +
-                            if (result.samples < 30) " • düşük güven" else "",
-                        if (result.samples < 30) Accent else Color.White
-                    )
-                }
+                item { Spacer(Modifier.height(16.dp)) }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

@@ -242,7 +242,10 @@ fun ScalpScreen(
                     }
                 }
             }
-            else -> items(r.signals) { signal ->
+            else -> items(
+                r.signals,
+                key = { it.symbol + if (it.isLong) "_L" else "_S" }
+            ) { signal ->
                 ScalpSignalCard(signal) { onCoin(signal.symbol) }
             }
         }

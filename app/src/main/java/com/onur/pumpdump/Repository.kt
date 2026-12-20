@@ -75,7 +75,7 @@ object Repository {
     suspend fun loadUniverse(
         settings: AppSettings,
         onProgress: ((Universe, Int, Int) -> Unit)? = null
-    ): Universe = coroutineScope {
+    ): Universe = withContext(Dispatchers.Default) { coroutineScope {
         val perpetualsDeferred = async { BinanceApi.perpetualSymbols() }
         val tickersDeferred = async { BinanceApi.tickers() }
         val statusesDeferred = async {
@@ -94,32 +94,49 @@ object Repository {
         val ordered = (watchSymbols + byVolume).distinct()
 
         val stats = mutableListOf<CoinStats>()
+        // Crashed list is built incrementally per batch instead of
+        // rescanning every loaded coin after each batch.
+        val crashed = mutableListOf<CrashedCoin>()
         val batchSize = 64
         var done = 0
         for (batch in ordered.chunked(batchSize)) {
             val dailyMap = BinanceApi.klinesBatch(batch, "1d", 365)
-            for (symbol in batch) {
-                val daily = dailyMap[symbol].orEmpty()
-                if (daily.size >= 14) {
-                    stats.add(
+            // Pump/dump stats for the batch in parallel on Default.
+            val batchStats = batch.map { symbol ->
+                async(Dispatchers.Default) {
+                    val daily = dailyMap[symbol].orEmpty()
+                    if (daily.size >= 14) {
                         Analysis.coinStats(
                             symbol, tickers[symbol], daily, settings.pumpThresholdPct
                         )
-                    )
+                    } else null
                 }
-            }
+            }.mapNotNull { it.await() }
+            stats.addAll(batchStats)
+            crashed.addAll(
+                batchStats.mapNotNull { Analysis.crashed(it.symbol, it.daily) }
+            )
             done += batch.size
             val partial = buildUniverse(
-                stats, watchSymbols, missing, ordered.size, perpetuals, statuses,
-                partial = done < ordered.size
+                stats, crashed, watchSymbols, missing, ordered.size,
+                perpetuals, statuses, partial = done < ordered.size
             )
-            onProgress?.invoke(partial, done, ordered.size)
+            // Progress callback touches Compose state: hand it to Main.
+            if (onProgress != null) {
+                withContext(Dispatchers.Main) {
+                    onProgress.invoke(partial, done, ordered.size)
+                }
+            }
         }
-        buildUniverse(stats, watchSymbols, missing, ordered.size, perpetuals, statuses, partial = false)
-    }
+        buildUniverse(
+            stats, crashed, watchSymbols, missing, ordered.size,
+            perpetuals, statuses, partial = false
+        )
+    } }
 
     private fun buildUniverse(
         stats: List<CoinStats>,
+        crashed: List<CrashedCoin>,
         watchSymbols: List<String>,
         missing: List<String>,
         scanned: Int,
@@ -127,11 +144,9 @@ object Repository {
         statuses: Map<String, String>,
         partial: Boolean
     ): Universe {
-        val crashed = stats.mapNotNull { Analysis.crashed(it.symbol, it.daily) }
-            .sortedBy { it.dropPct }
         return Universe(
             stats = stats.toList(),
-            crashed = crashed,
+            crashed = crashed.sortedBy { it.dropPct },
             watchlistSymbols = watchSymbols,
             missingWatchlist = missing,
             scannedCount = scanned,
@@ -185,20 +200,34 @@ object Repository {
         watchSymbols: List<String>,
         settings: AppSettings,
         dipStats: List<CoinStats>
-    ): Scanner = coroutineScope {
+    ): Scanner = withContext(Dispatchers.Default) { coroutineScope {
         val all = tickers.values.toList()
         // Prefilter candidates from the 24h ticker across every coin.
+        // Detail fetches stay capped so a scan finishes in seconds;
+        // scanned/detailed counts are labelled in the UI.
         val earlyPool = all.filter { it.change24hPct >= settings.earlyMinChange8hPct * 0.5 }
-            .sortedByDescending { it.change24hPct }.take(80).map { it.symbol }
+            .sortedByDescending { it.change24hPct }.take(50).map { it.symbol }
         val shortPool = all.filter { it.change24hPct >= 35.0 }.map { it.symbol }
         val moverPool = all.sortedByDescending { kotlin.math.abs(it.change24hPct) }
-            .take(40).map { it.symbol }
+            .take(30).map { it.symbol }
         val volumePool = all.sortedByDescending { it.quoteVolume24h }
-            .take(40).map { it.symbol }
+            .take(30).map { it.symbol }
         val detailed = (watchSymbols + earlyPool + shortPool + moverPool + volumePool)
-            .distinct().take(180)
+            .distinct().take(120)
+        // Wick hunt on watchlist + biggest movers (15m, 3 days = 288 candles).
+        val wickSymbols = (watchSymbols + moverPool).distinct().take(30)
+        // Volatility squeeze on 4h for a prefiltered subset (cap 40).
+        val squeezeSymbols = detailed.take(40)
 
-        val hourlyMap = BinanceApi.klinesBatch(detailed, "1h", 48)
+        // Independent fetches run in parallel instead of one after another.
+        val hourlyDeferred = async { BinanceApi.klinesBatch(detailed, "1h", 48) }
+        val m15Deferred = async { BinanceApi.klinesBatch(wickSymbols, "15m", 288) }
+        val h4Deferred = async { BinanceApi.klinesBatch(squeezeSymbols, "4h", 120) }
+        val fundingDeferred = async { BinanceApi.allFundingPct() }
+        val moodDeferred = async {
+            BinanceApi.marketMood(tickers["BTCUSDT"]?.change24hPct)
+        }
+        val hourlyMap = hourlyDeferred.await()
 
         val early = detailed.mapNotNull { symbol ->
             Analysis.earlyCandidate(
@@ -206,25 +235,28 @@ object Repository {
             )
         }.sortedByDescending { it.score }
 
-        val shorts = shortPool.mapNotNull { symbol ->
-            val ticker = tickers[symbol] ?: return@mapNotNull null
-            val funding = BinanceApi.fundingPct(symbol)
-            val oi = BinanceApi.oiChange24hPct(symbol)
-            Analysis.shortCandidate(symbol, ticker, hourlyMap[symbol].orEmpty(), funding, oi)
-        }.sortedByDescending { it.score }
+        val shorts = shortPool.map { symbol ->
+            async {
+                val ticker = tickers[symbol] ?: return@async null
+                val fundingDeferred2 = async { BinanceApi.fundingPct(symbol) }
+                val oiDeferred = async { BinanceApi.oiChange24hPct(symbol) }
+                Analysis.shortCandidate(
+                    symbol, ticker, hourlyMap[symbol].orEmpty(),
+                    fundingDeferred2.await(), oiDeferred.await()
+                )
+            }
+        }.mapNotNull { it.await() }.sortedByDescending { it.score }
 
         val dips = dipStats.mapNotNull { Analysis.dipCandidate(it.symbol, it.daily) }
             .sortedByDescending { it.score }
 
-        // Wick hunt on watchlist + biggest movers (15m, 3 days = 288 candles).
-        val wickSymbols = (watchSymbols + moverPool).distinct()
-        val m15Map = BinanceApi.klinesBatch(wickSymbols, "15m", 288)
+        val m15Map = m15Deferred.await()
         val wicks = wickSymbols.mapNotNull { symbol ->
             Analysis.wickCandidate(symbol, m15Map[symbol].orEmpty())
         }.sortedByDescending { it.repeatCount }
 
         // Funding extremes across ALL coins (one premiumIndex call).
-        val fundingAll = BinanceApi.allFundingPct()
+        val fundingAll = fundingDeferred.await()
         val fundingSorted = fundingAll.entries
             .filter { it.key in tickers }
             .sortedByDescending { it.value }
@@ -251,26 +283,26 @@ object Repository {
             VolumeSpike(symbol, lastHour.close, ratio, change1h)
         }.sortedByDescending { it.ratio }
 
-        val mood = BinanceApi.marketMood(tickers["BTCUSDT"]?.change24hPct)
+        val mood = moodDeferred.await()
 
-        // Volatility squeeze on 4h for a prefiltered subset (cap 60).
-        val squeezeSymbols = detailed.take(60)
-        val h4Map = BinanceApi.klinesBatch(squeezeSymbols, "4h", 120)
+        val h4Map = h4Deferred.await()
         val squeezes = squeezeSymbols.mapNotNull { symbol ->
             Analysis.squeezeCandidate(symbol, h4Map[symbol].orEmpty())
         }.sortedBy { it.bandwidthPercentile }
 
-        // Order book walls for watchlist + strongest candidates (cap 12).
+        // Order book walls for watchlist + strongest candidates (cap 8).
         val depthSymbols = (watchSymbols + early.map { it.symbol } +
-            shorts.map { it.symbol }).distinct().take(12)
-        val walls = depthSymbols.mapNotNull { symbol ->
-            val price = tickers[symbol]?.lastPrice ?: return@mapNotNull null
-            val (bids, asks) = BinanceApi.depth(symbol, 100)
-            Analysis.depthWalls(symbol, price, bids, asks)
-        }
+            shorts.map { it.symbol }).distinct().take(8)
+        val walls = depthSymbols.map { symbol ->
+            async {
+                val price = tickers[symbol]?.lastPrice ?: return@async null
+                val (bids, asks) = BinanceApi.depth(symbol, 100)
+                Analysis.depthWalls(symbol, price, bids, asks)
+            }
+        }.mapNotNull { it.await() }
 
-        // Long/short account ratio extremes on a prefiltered subset (cap 36).
-        val lsSymbols = (watchSymbols + moverPool + volumePool).distinct().take(36)
+        // Long/short account ratio extremes on a prefiltered subset (cap 24).
+        val lsSymbols = (watchSymbols + moverPool + volumePool).distinct().take(24)
         val lsValues = coroutineScope {
             lsSymbols.map { symbol ->
                 async { symbol to BinanceApi.longShortRatio(symbol) }
@@ -282,13 +314,15 @@ object Repository {
         }.sortedByDescending { it.ratio }
         val lsExtremes = (lsValues.take(6) + lsValues.takeLast(6)).distinctBy { it.symbol }
 
-        // Whale aggTrades for watchlist + strongest candidates (cap 14 coins).
+        // Whale aggTrades for watchlist + strongest candidates (cap 10 coins).
         val whaleSymbols = (watchSymbols + early.map { it.symbol } +
-            shorts.map { it.symbol }).distinct().take(14)
-        val whales = whaleSymbols.flatMap { symbol ->
-            val trades = BinanceApi.aggTrades(symbol, 500)
-            Analysis.whaleTrades(trades, tickers[symbol]?.quoteVolume24h ?: 0.0)
-        }.sortedByDescending { it.timeMs }.take(60)
+            shorts.map { it.symbol }).distinct().take(10)
+        val whales = whaleSymbols.map { symbol ->
+            async {
+                val trades = BinanceApi.aggTrades(symbol, 500)
+                Analysis.whaleTrades(trades, tickers[symbol]?.quoteVolume24h ?: 0.0)
+            }
+        }.flatMap { it.await() }.sortedByDescending { it.timeMs }.take(60)
 
         Scanner(
             early = early,
@@ -307,7 +341,7 @@ object Repository {
             lsExtremes = lsExtremes,
             detailedSymbols = detailed
         )
-    }
+    } }
 
     /**
      * Confluence top picks from the loaded universe + scanner: backtest
@@ -328,11 +362,9 @@ object Repository {
                 scanner.whales.map { it.symbol } +
                 universe.crashed.map { it.symbol }
             ).distinct()
-        val liqAggregates = candidateSymbols.associateWith {
-            LiquidationFeed.aggregate(it)
-        }
         return withContext(Dispatchers.Default) {
-            val backtests = Analysis.backtestAll(universe.stats)
+            val liqAggregates = LiquidationFeed.aggregates(candidateSymbols.toSet())
+            val backtests = backtestCached(universe)
             Confluence.compute(
                 stats = universe.stats,
                 crashed = universe.crashed,
@@ -341,6 +373,21 @@ object Repository {
                 liqAggregates = liqAggregates
             )
         }
+    }
+
+    // Backtest follow-through depends only on the loaded daily data;
+    // reuse it while the same universe snapshot is rescored (e.g. every
+    // 3-minute scanner refresh) instead of recomputing over all coins.
+    @Volatile private var backtestCacheKey: Long = -1L
+    @Volatile private var backtestCache: List<BacktestResult> = emptyList()
+
+    private fun backtestCached(universe: Universe): List<BacktestResult> {
+        val key = universe.loadedAtMs * 1_000_003L + universe.stats.size
+        if (key == backtestCacheKey) return backtestCache
+        val result = Analysis.backtestAll(universe.stats)
+        backtestCache = result
+        backtestCacheKey = key
+        return result
     }
 
     /**
@@ -383,7 +430,7 @@ object Repository {
     private var scalpCacheAtMs: Long = 0L
     private var scalpCacheKey: String = ""
 
-    /** Watchlist + scanner candidates + biggest movers, capped at 60. */
+    /** Watchlist + scanner candidates + biggest movers, capped at 40. */
     fun scalpSymbols(
         watchSymbols: List<String>,
         scanner: Scanner?,
@@ -404,11 +451,11 @@ object Repository {
         universe?.stats
             ?.sortedByDescending { kotlin.math.abs(it.ticker?.change24hPct ?: 0.0) }
             ?.forEach { pool.add(it.symbol) }
-        return pool.take(60)
+        return pool.take(40)
     }
 
     /**
-     * Scalp scan: 5m + 1m klines for up to 60 symbols (parallel batches
+     * Scalp scan: 5m + 1m klines for up to 40 symbols (parallel batches
      * via [BinanceApi.klinesBatch]). Result cached 30s per symbol set so
      * the tab's 30s auto-refresh never double-fetches.
      */
@@ -425,8 +472,11 @@ object Repository {
         ) {
             return cached
         }
-        val m5Map = BinanceApi.klinesBatch(symbols, "5m", 60)
-        val m1Map = BinanceApi.klinesBatch(symbols, "1m", 60)
+        val (m5Map, m1Map) = coroutineScope {
+            val m5 = async { BinanceApi.klinesBatch(symbols, "5m", 60) }
+            val m1 = async { BinanceApi.klinesBatch(symbols, "1m", 60) }
+            m5.await() to m1.await()
+        }
         val result = withContext(Dispatchers.Default) {
             Scalp.evaluateAll(symbols, m5Map, m1Map, confluenceScores)
         }

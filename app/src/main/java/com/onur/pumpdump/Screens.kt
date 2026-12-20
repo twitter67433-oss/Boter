@@ -167,7 +167,7 @@ fun ChipRow(
     counts: List<Int>? = null
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(labels.indices.toList()) { index ->
+        items(labels.indices.toList(), key = { it }) { index ->
             val count = counts?.getOrNull(index)
             AppChip(
                 label = if (count != null) labels[index] + " " + count else labels[index],
@@ -279,7 +279,7 @@ fun ScannerScreen(
     scanning: Boolean,
     newListings: List<NewListing> = emptyList(),
     statusFlags: List<String> = emptyList(),
-    nextRefreshSec: Int? = null,
+    nextRefreshSec: () -> Int? = { null },
     onCoin: (String) -> Unit
 ) {
     var category by rememberSaveable { mutableIntStateOf(0) }
@@ -293,7 +293,6 @@ fun ScannerScreen(
         }
         return
     }
-    val liqEvents = LiquidationFeed.recent(15)
     val labels = listOf(
         "Erken Yükseliş", "Short", "Dip Long", "İğne", "Fonlama", "Hacim",
         "Sıkışma", "Likidasyon", "Balina", "Duvarlar", "L/S Oranı", "Yeni"
@@ -306,7 +305,7 @@ fun ScannerScreen(
         scanner.fundingExtremes.size,
         scanner.volumeSpikes.size,
         scanner.squeezes.size,
-        liqEvents.size,
+        0, // liquidation count is read inside the chip item below
         minOf(20, scanner.whales.size),
         scanner.depthWalls.size,
         scanner.lsExtremes.size,
@@ -322,11 +321,19 @@ fun ScannerScreen(
             Text(
                 "${scanner.scannedCount} coin tarandı, ${scanner.detailedCount} coin detaylı • " +
                     "son güncelleme ${fmtDateTime(scanner.loadedAtMs)}" +
-                    (nextRefreshSec?.let { " • sonraki yenileme ${it}sn" } ?: ""),
+                    (nextRefreshSec()?.let { " • sonraki yenileme ${it}sn" } ?: ""),
                 color = Muted, fontSize = 12.sp
             )
         }
-        item { ChipRow(labels, category, { category = it }, counts) }
+        item {
+            // Read the liquidation snapshot here so its 1s updates only
+            // recompose this chip row, not the whole scanner screen.
+            val liqCount = minOf(15, LiquidationFeed.events.size)
+            ChipRow(
+                labels, category, { category = it },
+                counts.toMutableList().also { it[7] = liqCount }
+            )
+        }
 
         when (category) {
             0 -> {
@@ -334,7 +341,7 @@ fun ScannerScreen(
                 if (scanner.early.isEmpty()) {
                     item { EmptyText("Şu an kriterlere uyan erken yükseliş yok.") }
                 }
-                items(scanner.early) { c ->
+                items(scanner.early, key = { it.symbol }) { c ->
                     CompactCoinRow(
                         symbol = c.symbol,
                         metric = fmtPct(c.change8hPct) + " / 8s",
@@ -356,7 +363,7 @@ fun ScannerScreen(
                 if (scanner.shorts.isEmpty()) {
                     item { EmptyText("Şu an 24s +%35 ve RSI 85 üstü coin yok.") }
                 }
-                items(scanner.shorts) { c ->
+                items(scanner.shorts, key = { it.symbol }) { c ->
                     CompactCoinRow(
                         symbol = c.symbol,
                         metric = "RSI " + String.format(Locale.US, "%.0f", c.rsi1h),
@@ -379,7 +386,7 @@ fun ScannerScreen(
                 if (scanner.dips.isEmpty()) {
                     item { EmptyText("Taban yapan çökmüş coin yok.") }
                 }
-                items(scanner.dips) { c ->
+                items(scanner.dips, key = { it.symbol }) { c ->
                     CompactCoinRow(
                         symbol = c.symbol,
                         metric = fmtPct(c.dropFromHighPct),
@@ -403,7 +410,7 @@ fun ScannerScreen(
                 if (scanner.wicks.isEmpty()) {
                     item { EmptyText("Yatay + uzun iğne deseni bulunamadı.") }
                 }
-                items(scanner.wicks) { c ->
+                items(scanner.wicks, key = { it.symbol }) { c ->
                     CompactCoinRow(
                         symbol = c.symbol,
                         metric = c.repeatCount.toString() + " iğne",
@@ -428,7 +435,7 @@ fun ScannerScreen(
                 if (scanner.fundingExtremes.isEmpty()) {
                     item { EmptyText("Funding verisi yok.") }
                 }
-                items(scanner.fundingExtremes) { f ->
+                items(scanner.fundingExtremes, key = { it.symbol }) { f ->
                     CompactCoinRow(
                         symbol = f.symbol,
                         metric = fmtPct(f.fundingPct),
@@ -453,7 +460,7 @@ fun ScannerScreen(
                 if (scanner.volumeSpikes.isEmpty()) {
                     item { EmptyText("Şu an 3x üstü hacim patlaması yok.") }
                 }
-                items(scanner.volumeSpikes) { v ->
+                items(scanner.volumeSpikes, key = { it.symbol }) { v ->
                     CompactCoinRow(
                         symbol = v.symbol,
                         metric = String.format(Locale.US, "%.1fx", v.ratio),
@@ -477,7 +484,7 @@ fun ScannerScreen(
                 if (scanner.squeezes.isEmpty()) {
                     item { EmptyText("Dar bantta sıkışan coin yok.") }
                 }
-                items(scanner.squeezes) { c ->
+                items(scanner.squeezes, key = { it.symbol }) { c ->
                     CompactCoinRow(
                         symbol = c.symbol,
                         metric = "%" + String.format(Locale.US, "%.0f", c.bandwidthPercentile) +
@@ -492,11 +499,19 @@ fun ScannerScreen(
             }
             7 -> {
                 item {
-                    Column {
+                    // Read the liquidation snapshot inside this item so its
+                    // 1s updates recompose only here, not the whole screen.
+                    val liqSnapshot = LiquidationFeed.events
+                    val liqEvents = remember(liqSnapshot) {
+                        LiquidationFeed.recent(15)
+                    }
+                    val tops = remember(liqSnapshot) {
+                        LiquidationFeed.topSymbols()
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NoteText(
                             "Binance/Bybit/OKX herkese açık akışı • ${LiquidationFeed.status}"
                         )
-                        val tops = LiquidationFeed.topSymbols()
                         if (tops.isNotEmpty()) {
                             Text(
                                 "Son 1s en çok likide: " + tops.joinToString("  ") {
@@ -506,21 +521,21 @@ fun ScannerScreen(
                                 color = Accent, fontSize = 12.sp
                             )
                         }
+                        if (liqEvents.isEmpty()) {
+                            EmptyText("Henüz likidasyon baskısı gelmedi veya akış bağlanamadı.")
+                        }
+                        liqEvents.forEach { e ->
+                            CompactCoinRow(
+                                symbol = e.symbol,
+                                metric = String.format(Locale.US, "%,.0f\$", e.quoteValue),
+                                metricColor = if (e.longLiquidated) Red else Green,
+                                subline = (if (e.longLiquidated) "LONG likide" else "SHORT likide") +
+                                    " • " + e.exchange + " • " + fmtPrice(e.price) +
+                                    " • " + fmtDateTime(e.timeMs),
+                                verdict = false to e.longLiquidated
+                            ) { onCoin(e.symbol) }
+                        }
                     }
-                }
-                if (liqEvents.isEmpty()) {
-                    item { EmptyText("Henüz likidasyon baskısı gelmedi veya akış bağlanamadı.") }
-                }
-                items(liqEvents) { e ->
-                    CompactCoinRow(
-                        symbol = e.symbol,
-                        metric = String.format(Locale.US, "%,.0f\$", e.quoteValue),
-                        metricColor = if (e.longLiquidated) Red else Green,
-                        subline = (if (e.longLiquidated) "LONG likide" else "SHORT likide") +
-                            " • " + e.exchange + " • " + fmtPrice(e.price) +
-                            " • " + fmtDateTime(e.timeMs),
-                        verdict = false to e.longLiquidated
-                    ) { onCoin(e.symbol) }
                 }
             }
             8 -> {
@@ -528,7 +543,7 @@ fun ScannerScreen(
                 if (scanner.whales.isEmpty()) {
                     item { EmptyText("Eşik üstü büyük işlem yok veya veri yok.") }
                 }
-                items(scanner.whales.take(20)) { w ->
+                items(scanner.whales.take(20), key = { it.symbol + it.timeMs }) { w ->
                     CompactCoinRow(
                         symbol = w.symbol,
                         metric = (if (w.buy) "ALIM " else "SATIM ") +
@@ -550,7 +565,7 @@ fun ScannerScreen(
                 if (scanner.depthWalls.isEmpty()) {
                     item { EmptyText("Duvar verisi yok.") }
                 }
-                items(scanner.depthWalls) { w ->
+                items(scanner.depthWalls, key = { it.symbol }) { w ->
                     val bidStronger = w.bidWallUsd >= w.askWallUsd
                     CompactCoinRow(
                         symbol = w.symbol,
@@ -579,7 +594,7 @@ fun ScannerScreen(
                 if (scanner.lsExtremes.isEmpty()) {
                     item { EmptyText("Long/short verisi yok.") }
                 }
-                items(scanner.lsExtremes) { e ->
+                items(scanner.lsExtremes, key = { it.symbol }) { e ->
                     CompactCoinRow(
                         symbol = e.symbol,
                         metric = String.format(Locale.US, "%.2f", e.ratio),
@@ -603,7 +618,7 @@ fun ScannerScreen(
                 if (newListings.isEmpty() && statusFlags.isEmpty()) {
                     item { EmptyText("Yeni listelenen veya durum değişimi yok.") }
                 }
-                items(newListings) { listing ->
+                items(newListings, key = { it.symbol }) { listing ->
                     CompactCoinRow(
                         symbol = listing.symbol,
                         metric = "YENİ",
@@ -612,7 +627,7 @@ fun ScannerScreen(
                         verdict = false to true
                     ) { onCoin(listing.symbol) }
                 }
-                items(statusFlags) { flag ->
+                items(statusFlags, key = { it }) { flag ->
                     CardBox { Text(flag, color = Red, fontSize = 13.sp) }
                 }
             }
@@ -818,7 +833,7 @@ fun CrashedScreen(universe: Repository.Universe, onCoin: (String) -> Unit) {
         if (universe.crashed.isEmpty()) {
             item { EmptyText("Bu kriterde coin yok.") }
         }
-        items(universe.crashed) { c ->
+        items(universe.crashed, key = { it.symbol }) { c ->
             CompactCoinRow(
                 symbol = c.symbol,
                 metric = fmtPct(c.dropPct),
@@ -842,10 +857,13 @@ fun CrashedScreen(universe: Repository.Universe, onCoin: (String) -> Unit) {
 @Composable
 fun CycleScreen(universe: Repository.Universe, pumpThresholdPct: Double, onCoin: (CoinStats) -> Unit) {
     var sortMode by rememberSaveable { mutableIntStateOf(0) }
-    val sorted = when (sortMode) {
-        0 -> universe.stats.sortedByDescending { it.pumps.size }
-        1 -> universe.stats.filter { it.cycleDays != null }.sortedBy { it.cycleDays }
-        else -> universe.stats.filter { it.avgDumpDays != null }.sortedBy { it.avgDumpDays }
+    val sorted = remember(universe.stats, sortMode) {
+        when (sortMode) {
+            0 -> universe.stats.sortedByDescending { it.pumps.size }
+            1 -> universe.stats.filter { it.cycleDays != null }.sortedBy { it.cycleDays }
+            else -> universe.stats.filter { it.avgDumpDays != null }
+                .sortedBy { it.avgDumpDays }
+        }
     }
     val sortLabels = listOf("En çok pump", "En kısa döngü", "En hızlı dump")
     LazyColumn(
@@ -861,7 +879,7 @@ fun CycleScreen(universe: Repository.Universe, pumpThresholdPct: Double, onCoin:
             )
         }
         item { ChipRow(sortLabels, sortMode, { sortMode = it }) }
-        items(sorted) { coin -> CoinSummaryCard(coin) { onCoin(coin) } }
+        items(sorted, key = { it.symbol }) { coin -> CoinSummaryCard(coin) { onCoin(coin) } }
         item { Spacer(Modifier.height(16.dp)) }
     }
 }
@@ -1268,7 +1286,7 @@ fun OtherScreen(
                         if (alarms.isEmpty()) {
                             item { EmptyText("Alarm yok. Coin, hedef fiyat ve yön seçip ekle.") }
                         }
-                        items(alarms) { alarm ->
+                        items(alarms, key = { it.id }) { alarm ->
                             CardBox {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -1305,7 +1323,7 @@ fun OtherScreen(
                             })
                         }
                         item { JournalSummary(trades) }
-                        items(trades) { trade ->
+                        items(trades, key = { it.id }) { trade ->
                             CardBox {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {

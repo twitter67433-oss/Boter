@@ -91,16 +91,17 @@ fun App() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf(Prefs.load(context)) }
-    val cached = remember { DiskCache.load(context) }
     // 0 Özet, 1 Scalp, 2 Yakala, 3 Takip, 4 Katalog, 5 Diğer
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var universe by remember { mutableStateOf(cached?.universe) }
-    var scanner by remember { mutableStateOf(cached?.scanner) }
+    // Disk cache is loaded off the main thread in LaunchedEffect below so
+    // the first frame is never blocked by file IO + JSON parsing.
+    var universe by remember { mutableStateOf<Repository.Universe?>(null) }
+    var scanner by remember { mutableStateOf<Repository.Scanner?>(null) }
     var topPicks by remember { mutableStateOf<TopPicks?>(null) }
     var picksLoading by remember { mutableStateOf(false) }
     var picksError by remember { mutableStateOf<String?>(null) }
     var picksGeneration by remember { mutableIntStateOf(0) }
-    var staleCache by remember { mutableStateOf(cached != null) }
+    var staleCache by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -154,15 +155,21 @@ fun App() {
             Alerts.cancel(context)
         }
         universe?.let { u ->
-            var updated = u
             if (newSettings.pumpThresholdPct != old.pumpThresholdPct) {
-                updated = Repository.recomputeStats(updated, newSettings)
-            }
-            if (newSettings.watchlistNames != old.watchlistNames) {
-                updated = Repository.withWatchlist(updated, newSettings)
-            }
-            universe = updated
-            if (updated !== u) {
+                // Recomputing pump stats for ~517 coins is heavy: Default.
+                scope.launch {
+                    var updated = withContext(Dispatchers.Default) {
+                        Repository.recomputeStats(u, newSettings)
+                    }
+                    if (newSettings.watchlistNames != old.watchlistNames) {
+                        updated = Repository.withWatchlist(updated, newSettings)
+                    }
+                    universe = updated
+                    scanner?.let { s -> computeTopPicks(updated, s) }
+                }
+            } else if (newSettings.watchlistNames != old.watchlistNames) {
+                val updated = Repository.withWatchlist(u, newSettings)
+                universe = updated
                 scanner?.let { s -> computeTopPicks(updated, s) }
             }
         }
@@ -258,8 +265,11 @@ fun App() {
                 universe = u
                 staleCache = false
                 progress = null
-                detectListings(u)
-                checkPriceAlarmsInApp(u)
+                // Listing diff + alarm check do file IO: keep off Main.
+                scope.launch(Dispatchers.Default) {
+                    detectListings(u)
+                    checkPriceAlarmsInApp(u)
+                }
                 scanning = true
                 try {
                     val s = Repository.loadScanner(u, settings)
@@ -291,12 +301,16 @@ fun App() {
         ) {
             Alerts.schedule(context)
         }
-        // Score the cached snapshot right away so Özet is not empty
-        // while fresh data loads; the fresh run supersedes it.
-        val cachedUniverse = cached?.universe
-        val cachedScanner = cached?.scanner
-        if (cachedUniverse != null && cachedScanner != null) {
-            computeTopPicks(cachedUniverse, cachedScanner)
+        // Cached snapshot first (labelled stale) so Özet opens instantly,
+        // then fresh data supersedes it. Cache IO stays off Main.
+        val cached = withContext(Dispatchers.IO) { DiskCache.load(context) }
+        if (cached != null && universe == null) {
+            universe = cached.universe
+            scanner = cached.scanner
+            staleCache = true
+            if (cached.scanner != null) {
+                computeTopPicks(cached.universe, cached.scanner)
+            }
         }
         loadAll()
     }
@@ -444,7 +458,7 @@ fun App() {
                             picksError = picksError,
                             newListings = newListings,
                             statusFlags = statusFlags,
-                            nextRefreshSec = nextRefreshSec
+                            nextRefreshSec = { nextRefreshSec }
                         ) { symbol ->
                             selected = u.stats.firstOrNull { it.symbol == symbol }
                         }
@@ -461,7 +475,7 @@ fun App() {
                             scanning = scanning,
                             newListings = newListings,
                             statusFlags = statusFlags,
-                            nextRefreshSec = nextRefreshSec
+                            nextRefreshSec = { nextRefreshSec }
                         ) { symbol ->
                             selected = u.stats.firstOrNull { it.symbol == symbol }
                         }
@@ -475,14 +489,14 @@ fun App() {
                 }
             }
 
-            val destinations = listOf(
+            val destinations = remember { listOf(
                 "⌂" to "Özet",
                 "⚡" to "Scalp",
                 "◎" to "Yakala",
                 "★" to "Takip",
                 "▦" to "Katalog",
                 "⚙" to "Diğer"
-            )
+            ) }
             NavigationBar(containerColor = CardBg) {
                 destinations.forEachIndexed { index, (glyph, label) ->
                     NavigationBarItem(

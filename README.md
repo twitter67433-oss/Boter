@@ -135,6 +135,16 @@ uydurma veri göstermez.
   riskle pozisyon büyüklüğü gösterilir.
 - Arka plan uyarıları aynı eşikle en güçlü adayları da bildirir.
 
+## v1.4 hız
+
+- Açılışta önbellek ana iş parçacığını bloklamadan yüklenir, Özet anında gelir.
+- Ağ tek OkHttp istemcisiyle (bağlantı yeniden kullanımı); exchangeInfo,
+  ticker, fonlama ve mum verileri kısa süreli önbellekte.
+- Ağır hesaplar (coin istatistiği, tarayıcı, skor) arka planda; tarayıcı
+  aşamaları paralel, detay taraması daha sıkı ön filtreyle (120 coin).
+- Likidasyon akışı ekrana saniyede en fazla bir kez yansır.
+- Geri sayım ve liste güncellemeleri tüm ekranı yeniden çizmez.
+
 ## Sınırlar
 
 - Döngü/Çökmüş tüm USDT perpetual'ları kapsar. Yakala tarayıcısı tüm
@@ -154,8 +164,7 @@ uydurma veri göstermez.
 ## Teknik
 
 - Kotlin + Jetpack Compose, tek modül, minSdk 26, targetSdk 34.
-- Ağ: HttpURLConnection + coroutines, JSON: org.json. Ekstra ağır
-  kütüphane yok.
+- Ağ: OkHttp + coroutines, JSON: org.json.
 - CI: GitHub Actions, JDK 17, Gradle 8.9, `assembleDebug`.
 - Yerelde derlemek için Android Studio veya Gradle 8.9 + Android SDK 34
   gerekir. Gradle wrapper jar dosyası repoda yok; ilk sefer

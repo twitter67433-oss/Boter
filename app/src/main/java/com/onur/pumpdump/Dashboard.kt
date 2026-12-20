@@ -51,11 +51,12 @@ fun DashboardScreen(
     picksError: String?,
     newListings: List<NewListing>,
     statusFlags: List<String>,
-    nextRefreshSec: Int?,
+    nextRefreshSec: () -> Int?,
     onCoin: (String) -> Unit
 ) {
-    val watchStats = universe.watchlistSymbols.mapNotNull { symbol ->
-        universe.stats.firstOrNull { it.symbol == symbol }
+    val watchStats = remember(universe) {
+        val bySymbol = universe.stats.associateBy { it.symbol }
+        universe.watchlistSymbols.mapNotNull { bySymbol[it] }
     }
     val heatTop = remember(universe.stats) {
         universe.stats
@@ -90,7 +91,7 @@ fun DashboardScreen(
                         "${scanner.scannedCount} coin tarandı, " +
                             "${scanner.detailedCount} coin detaylı • " +
                             fmtDateTime(scanner.loadedAtMs) +
-                            (nextRefreshSec?.let { " • sonraki yenileme ${it}sn" } ?: "")
+                            (nextRefreshSec()?.let { " • sonraki yenileme ${it}sn" } ?: "")
                     } else {
                         "Tarama bekleniyor…"
                     },
@@ -138,7 +139,7 @@ fun DashboardScreen(
         } else {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(watchStats) { coin ->
+                    items(watchStats, key = { it.symbol }) { coin ->
                         val change = coin.ticker?.change24hPct ?: 0.0
                         Box(
                             modifier = Modifier
@@ -522,8 +523,10 @@ private fun PickRow(
 
 @Composable
 private fun LiquidationPreview(onCoin: (String) -> Unit) {
-    val tops = LiquidationFeed.topSymbols()
-    val events = LiquidationFeed.recent(5)
+    // Recompute aggregates only when a new (1s-throttled) snapshot lands.
+    val snapshot = LiquidationFeed.events
+    val tops = remember(snapshot) { LiquidationFeed.topSymbols() }
+    val events = remember(snapshot) { LiquidationFeed.recent(5) }
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(

@@ -10,6 +10,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,6 +45,13 @@ object LiquidationFeed {
         .build()
     private val sockets = mutableListOf<WebSocket>()
     private val connected = mutableSetOf<String>()
+
+    // Incoming prints land in this buffer (WebSocket threads); the Compose
+    // state is published at most once per second so a busy liquidation
+    // stream cannot recompose the UI dozens of times per second.
+    private val buffer = ArrayDeque<LiquidationEvent>()
+    @Volatile private var bufferDirty = false
+    private var publisher: ScheduledExecutorService? = null
     @Volatile private var running = false
     @Volatile private var okxContractValues: Map<String, Double> = emptyMap()
     private var watchSymbols: List<String> = emptyList()
@@ -56,6 +65,15 @@ object LiquidationFeed {
         running = true
         watchSymbols = wanted
         status = "bağlanılıyor…"
+        publisher?.shutdownNow()
+        publisher = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "liq-publish").apply { isDaemon = true }
+        }.also { executor ->
+            executor.scheduleAtFixedRate(
+                { try { publish() } catch (e: Exception) { } },
+                1, 1, TimeUnit.SECONDS
+            )
+        }
         connectBinance()
         connectBybit(wanted)
         connectOkx()
@@ -67,6 +85,8 @@ object LiquidationFeed {
 
     private fun stopLocked() {
         running = false
+        publisher?.shutdownNow()
+        publisher = null
         sockets.forEach { try { it.close(1000, null) } catch (e: Exception) { } }
         sockets.clear()
         connected.clear()
@@ -83,8 +103,23 @@ object LiquidationFeed {
 
     private fun add(event: LiquidationEvent) {
         if (event.quoteValue <= 0 || event.price <= 0) return
+        synchronized(buffer) {
+            buffer.addFirst(event)
+            while (buffer.size > 500) buffer.removeLast()
+        }
+        bufferDirty = true
+    }
+
+    /** Publish the buffered prints to Compose state (max 1x/second). */
+    private fun publish() {
+        if (!bufferDirty) return
+        bufferDirty = false
         val cutoff = System.currentTimeMillis() - 3 * 60 * 60 * 1000L
-        events = (listOf(event) + events).filter { it.timeMs >= cutoff }.take(500)
+        val snapshot = synchronized(buffer) {
+            buffer.removeAll { it.timeMs < cutoff }
+            buffer.toList()
+        }
+        events = snapshot
     }
 
     private fun listener(
@@ -277,9 +312,24 @@ object LiquidationFeed {
         val clusters: List<Pair<Double, Double>>
     )
 
+    /** Aggregates for many symbols in one pass over the event list. */
+    fun aggregates(symbols: Set<String>): Map<String, Aggregate> {
+        val now = System.currentTimeMillis()
+        val bySymbol = events
+            .filter { it.symbol in symbols && it.timeMs >= now - 3_600_000L }
+            .groupBy { it.symbol }
+        return symbols.associateWith { symbol ->
+            aggregateOf(bySymbol[symbol].orEmpty())
+        }
+    }
+
     fun aggregate(symbol: String): Aggregate {
         val now = System.currentTimeMillis()
         val mine = events.filter { it.symbol == symbol && it.timeMs >= now - 3_600_000L }
+        return aggregateOf(mine)
+    }
+
+    private fun aggregateOf(mine: List<LiquidationEvent>): Aggregate {
         val buckets = mutableMapOf<Double, Double>()
         for (e in mine) {
             if (e.price <= 0) continue
